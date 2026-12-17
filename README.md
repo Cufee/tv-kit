@@ -1,0 +1,65 @@
+# TV Kit
+
+SwiftUI components for tvOS 27 and macOS 26. **TVUIKit** provides focusable cards, shelves, grids and buttons. **TVPlayerKit** adds a full-screen player with remote controls, scrubbing, track selection and Up Next. You supply the media engine. Neither product has external dependencies.
+
+| Browse a shelf | Pause on the timeline |
+| --- | --- |
+| ![Coral Ridge focused on the Daybreak shelf](Docs/shelves.jpg) | ![Coral Ridge paused with its playback controls visible](Docs/player.jpg) |
+
+## Add the package
+
+In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/Cufee/tv-kit.git`. Select **Exact Version** `0.3.24`. Link `TVUIKit` for browsing or `TVPlayerKit` for both. Importing `TVPlayerKit` also imports `TVUIKit`.
+
+With Swift Package Manager, set `platforms: [.tvOS("27.0"), .macOS("26.0")]` in your manifest, keeping the platforms you support. Add this entry to your package’s `dependencies`:
+
+```swift
+.package(url: "https://github.com/Cufee/tv-kit.git", exact: "0.3.24")
+```
+
+Then add the product to your app target’s `dependencies`:
+
+```swift
+.product(name: "TVPlayerKit", package: "tv-kit")
+```
+
+For tvOS Match Content, add `-Wl,-needed_framework,AVKit` to the app target’s **Other Linker Flags**. This keeps the `UIWindow` display manager available at runtime.
+
+## Try the example
+
+[Horizons](Example/Sources/Horizons.swift) draws its own landscapes. Its [demo session](Example/Sources/DemoSession.swift) uses a clock instead of decoding video, so you can try the controls offline.
+
+From the repository root, use [XcodeGen](https://github.com/yonaskolb/XcodeGen) and Xcode 27:
+
+```sh
+xcodegen generate --spec Example/project.yml
+open Example/Horizons.xcodeproj
+```
+
+Run **Horizons** on a tvOS simulator. Select a card, pause, then press Right to preview a seek. Select plays from the preview. Back cancels it.
+
+## Connect a player
+
+Implement [PlayerEngine](Sources/TVPlayerKit/PlayerEngine.swift) for the video surface, tracks and transport. Expose it from an observable [PlayerSession](Sources/TVPlayerKit/PlayerSession.swift) with the current title and app actions. For a single video, set `hasEpisodes` and `canChangeSource` to `false`:
+
+```swift
+import SwiftUI
+import TVPlayerKit
+
+struct WatchView: View {
+    let session: any PlayerSession
+
+    var body: some View {
+        PlayerScreen(session: session) { _, _ in
+            EmptyView() // App-specific panels
+        } overlay: { _ in
+            EmptyView() // Optional captions above the video
+        }
+    }
+}
+```
+
+On tvOS the player handles remote input. On macOS, supply `\.playerHost` to route keys to the player and `\.tvFocusBridge` to connect your focus system. Run `swift test` on macOS to test both products.
+
+## License
+
+[MIT](LICENSE)
