@@ -600,6 +600,7 @@ public final class PlayerUIModel {
             hudHideTask?.cancel()
             hudVisible = false
         }
+        cancelPendingSkip(replaced: true)
         engine.seekForSkip(to: target)
         syncNowPlaying()
     }

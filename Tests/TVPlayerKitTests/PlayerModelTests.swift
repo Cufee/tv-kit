@@ -606,6 +606,19 @@ final class PlayerModelTests: XCTestCase {
         XCTAssertEqual(model.mode, .skipPillVisible, "The Skip button offers it instead")
     }
 
+    func testAutoSkipReplacesAPendingForwardJump() async throws {
+        let session = autoSkipSession()
+        session.fake.currentTime = 89.9
+        let model = PlayerUIModel(session: session)
+        model.handle(.skipForward(seconds: 10))
+        session.fake.currentTime = 90
+        model.skipIntervalChanged()
+        XCTAssertEqual(session.fake.seeks, [180])
+
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertEqual(session.fake.seeks, [180], "The earlier +10 s must not land after the opening")
+    }
+
     func testAutoSkipWaitsForAnOpenPanel() {
         let session = autoSkipSession()
         let model = PlayerUIModel(session: session)

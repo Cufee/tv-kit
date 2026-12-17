@@ -8,12 +8,12 @@ SwiftUI components for tvOS 27 and macOS 26. **TVUIKit** provides focusable card
 
 ## Add the package
 
-In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/Cufee/tv-kit.git`. Select **Exact Version** `0.3.24`. Link `TVUIKit` for browsing or `TVPlayerKit` for both. Importing `TVPlayerKit` also imports `TVUIKit`.
+In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/Cufee/tv-kit.git`. Select **Exact Version** `0.3.25`. Link `TVUIKit` for browsing or `TVPlayerKit` for both. Importing `TVPlayerKit` also imports `TVUIKit`.
 
 With Swift Package Manager, set `platforms: [.tvOS("27.0"), .macOS("26.0")]` in your manifest, keeping the platforms you support. Add this entry to your package’s `dependencies`:
 
 ```swift
-.package(url: "https://github.com/Cufee/tv-kit.git", exact: "0.3.24")
+.package(url: "https://github.com/Cufee/tv-kit.git", exact: "0.3.25")
 ```
 
 Then add the product to your app target’s `dependencies`:
