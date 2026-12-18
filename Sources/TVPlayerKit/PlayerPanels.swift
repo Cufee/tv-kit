@@ -7,12 +7,14 @@ struct OptionsPanel: View {
     let model: PlayerUIModel
     let initialColumn: PlayerPanel.OptionsColumn
     @FocusState private var focus: String?
+    @State private var lastQualityFocus: String?
 
     static let rates: [Float] = [0.75, 1.0, 1.25, 1.5, 2.0]
 
     private var engine: any PlayerEngine { model.engine }
 
     var body: some View {
+        let qualityFocus = validQualityFocus
         HStack(alignment: .top, spacing: 36) {
             if initialColumn == .speed { speedColumn } else { settingsColumns }
         }
@@ -23,7 +25,16 @@ struct OptionsPanel: View {
         .padding(.horizontal, TVStyle.edge)
         .padding(.bottom, 58)
         .onAppear { focus = initialFocusID }
-        .defaultFocus($focus, initialFocusID, priority: .userInitiated)
+        .onChange(of: qualityFocus) { _, id in lastQualityFocus = id }
+        .defaultFocus($focus, qualityFocus ?? initialFocusID, priority: .userInitiated)
+    }
+
+    // A quality update can briefly leave focus empty. Keep the row as the default only
+    // until focus moves elsewhere or the stream stops offering it.
+    private var validQualityFocus: String? {
+        guard let id = focus ?? lastQualityFocus, id.hasPrefix("quality-"),
+              let quality = model.session.quality else { return nil }
+        return id == "quality-auto" || quality.choices.contains { "quality-\($0.id)" == id } ? id : nil
     }
 
     @ViewBuilder
