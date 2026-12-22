@@ -38,6 +38,18 @@ final class HeadphonePlaybackTests: XCTestCase {
         XCTAssertEqual(commands, [false, true])
     }
 
+    func testEmptyRouteDuringReturnDoesNotHideAnOutputSwitch() {
+        send(.lost(previous: phones), tv)
+        send(.changed, .other([]))
+        send(.changed, phones)
+        XCTAssertEqual(commands, [false, true])
+        send(.lost(previous: phones), tv)
+        send(.changed, .other([]))
+        send(.changed, .other(["AirPlay"]))
+        send(.changed, phones)
+        XCTAssertEqual(commands, [false, true, false])
+    }
+
     func testUnclassifiedDeactivationAndLossInEitherOrder() {
         send(.lost(previous: phones), tv)
         send(.unclassifiedDeactivation, tv)

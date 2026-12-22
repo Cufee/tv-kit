@@ -99,6 +99,9 @@ public final class HeadphonePlayback {
                 }
             case .changed:
                 guard last != current else { return }
+                // An empty output mid-reconnect is not a new destination. Keep the
+                // settled fallback so a different speaker still cancels the return.
+                if case .headphones = pending, case .other = last, current == .other([]) { return }
                 route = current
                 if case .headphones = last, case .other = current, playing {
                     // A new output can also mean the viewer selected it. Pause for privacy,
