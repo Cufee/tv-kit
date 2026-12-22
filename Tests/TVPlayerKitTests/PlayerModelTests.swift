@@ -14,10 +14,11 @@ final class FakeEngine: PlayerEngine {
     var audioTracks: [MediaTrack] = []
     var subtitleTracks: [MediaTrack] = []
     var seeks: [Double] = []
+    var pauseCount = 0
 
     func makeVideoSurface() -> PlayerSurfaceView { PlayerSurfaceView() }
     func play() { isPaused = false }
-    func pause() { isPaused = true }
+    func pause() { pauseCount += 1; isPaused = true }
     func togglePlayPause() { isPaused.toggle() }
     func seek(to seconds: Double) { seeks.append(seconds); currentTime = seconds }
     func seekRelative(by deltaSeconds: Double) { seek(to: currentTime + deltaSeconds) }
@@ -88,6 +89,19 @@ final class FakeSession: PlayerSession {
 
 @MainActor
 final class PlayerModelTests: XCTestCase {
+    func testExplicitPauseReachesAlreadyPausedEngineDuringOpening() {
+        let session = FakeSession()
+        let model = PlayerUIModel(session: session)
+        session.fake.isPaused = true
+        session.fake.isAwaitingFirstFrame = true
+        session.fake.status = .idle
+        model.handle(.pause, now: Date().addingTimeInterval(-1))
+        XCTAssertEqual(session.fake.pauseCount, 0)
+        session.fake.status = .paused
+        model.handle(.pause)
+        XCTAssertEqual(session.fake.pauseCount, 1)
+    }
+
     func testBackUnwindsOneLayerAtATime() {
         XCTAssertEqual(RemoteInputRouter.route(command: .menu, mode: .panelOpen), .closePanel)
         XCTAssertEqual(RemoteInputRouter.route(command: .menu, mode: .hudVisible), .hideHUD)

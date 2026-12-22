@@ -40,7 +40,7 @@ public final class HeadphonePlayback {
     enum Event: Sendable {
         case lost(previous: Route?)
         case changed
-        case override
+        case unclassifiedDeactivation
         case interrupted
         case recommendation(resume: Bool)
         case cancel
@@ -51,6 +51,7 @@ public final class HeadphonePlayback {
         private enum Pause {
             case headphones(Route)
             case interruption(Route)
+            case unclassified(Route)
             case unidentifiedDisconnect
         }
 
@@ -79,7 +80,7 @@ public final class HeadphonePlayback {
             if !active { cancelResume() }
 
             switch event {
-            case .cancel, .override:
+            case .cancel:
                 route = current
                 cancelResume()
             case .lost(let previous):
@@ -90,16 +91,22 @@ public final class HeadphonePlayback {
                 // The route and interruption notifications can arrive in either order.
                 // Only the first pause owns resumption; a later previousRoute may identify it.
                 if playing { pending = .unidentifiedDisconnect }
-                if case .unidentifiedDisconnect = pending, case .headphones = old {
-                    pending = .headphones(old)
+                switch pending {
+                case .unidentifiedDisconnect, .unclassified:
+                    if case .headphones = old { pending = .headphones(old) }
+                    else { pending = .unidentifiedDisconnect }
+                default: break
                 }
             case .changed:
                 guard last != current else { return }
                 route = current
                 if case .headphones = last, case .other = current, playing {
-                    // Some devices reconfigure the route without an unavailable notification.
+                    // A new output can also mean the viewer selected it. Pause for privacy,
+                    // but require a disconnect signal before granting a return.
                     setPlaying(false)
-                    if active { pending = .headphones(last) }
+                    if active { pending = .unidentifiedDisconnect }
+                } else if case .unclassified = pending, case .headphones = last, case .other = current {
+                    pending = .unidentifiedDisconnect
                 } else if case .headphones(let expected) = pending {
                     if current == expected {
                         resume(ifPaused: !playing, activate: activate)
@@ -112,6 +119,13 @@ public final class HeadphonePlayback {
                 } else {
                     cancelResume()
                 }
+            case .unclassifiedDeactivation:
+                // System deactivation can arrive without an interruption context before
+                // or after oldDeviceUnavailable. Never erase a pause we already own.
+                if playing {
+                    setPlaying(false)
+                    if active { pending = .unclassified(last) }
+                }
             case .interrupted:
                 cancelResume()
                 if playing {
@@ -121,8 +135,11 @@ public final class HeadphonePlayback {
             case .recommendation(let resume):
                 // A recommendation alone is never permission to play on the fallback output.
                 guard resume else { return cancelResume() }
-                if case .interruption(let original) = pending, original == current {
+                switch pending {
+                case .interruption(let original), .unclassified(let original):
+                    guard original == current, current != .other([]) else { return cancelResume() }
                     self.resume(ifPaused: !playing, activate: activate)
+                default: break
                 }
             }
         }
@@ -167,15 +184,15 @@ private extension HeadphonePlayback.Item {
             case .oldDeviceUnavailable:
                 let previous = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
                 return .lost(previous: previous.map(HeadphonePlayback.Route.init))
-            case .override: return .override
-            case .wakeFromSleep: return .cancel
+            case .override, .wakeFromSleep: return .cancel
             default: return .changed
             }
         }
         listen(AVAudioSession.didBecomeInactiveNotification) { note in
             guard let context = note.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext,
                   context.source == .system else { return .cancel }
-            return context.interruptionContext?.reason == .routeDisconnected ? .lost(previous: nil) : .interrupted
+            guard let reason = context.interruptionContext?.reason else { return .unclassifiedDeactivation }
+            return reason == .routeDisconnected ? .lost(previous: nil) : .interrupted
         }
         listen(AVAudioSession.resumptionRecommendationNotification) { note in
             let context = note.userInfo?[AVAudioSession.resumptionContextKey] as? AVAudioSession.ResumptionContext

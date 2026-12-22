@@ -38,13 +38,29 @@ final class HeadphonePlaybackTests: XCTestCase {
         XCTAssertEqual(commands, [false, true])
     }
 
-    func testRouteFirstAndConfigurationOnlyLoss() {
+    func testUnclassifiedDeactivationAndLossInEitherOrder() {
         send(.lost(previous: phones), tv)
-        send(.lost(previous: nil), tv)
+        send(.unclassifiedDeactivation, tv)
         send(.changed, phones)
-        send(.changed, tv)
+        send(.unclassifiedDeactivation, phones)
+        send(.lost(previous: phones), tv)
         send(.changed, phones)
         XCTAssertEqual(commands, [false, true, false, true])
+        send(.unclassifiedDeactivation, tv)
+        item.cancelResume()
+        send(.lost(previous: phones), tv)
+        send(.changed, phones)
+        XCTAssertEqual(commands.last, false)
+    }
+
+    func testOutputChangeAloneNeverGrantsResume() {
+        send(.changed, .other(["AirPlay"]))
+        send(.changed, phones)
+        XCTAssertEqual(commands, [false])
+        playing = true
+        send(.lost(previous: phones), tv)
+        send(.changed, phones, active: false)
+        XCTAssertEqual(commands, [false, false])
     }
 
     func testManualPauseBeforeAndAfterRemoval() {
@@ -61,8 +77,8 @@ final class HeadphonePlaybackTests: XCTestCase {
     }
 
     func testNoPlayAfterOverrideAnotherRouteOrAppSwitch() {
-        for (event, route) in [(HeadphonePlayback.Event.override, tv), (.changed, .headphones(["B"])),
-                               (.changed, .other(["AirPlay"])), (.cancel, tv), (.recommendation(resume: false), tv)] {
+        for (event, route) in [(HeadphonePlayback.Event.cancel, tv), (.changed, .headphones(["B"])),
+                               (.changed, .other(["AirPlay"])), (.interrupted, tv), (.recommendation(resume: false), tv)] {
             playing = true
             commands = []
             send(.lost(previous: phones), tv)

@@ -512,6 +512,12 @@ public final class PlayerUIModel {
         default:
             break
         }
+        // A second Pause during opening withdraws permission to resume on headphone
+        // return. Before the engine has a load, there is no transport to control.
+        if command == .pause, mode == .loading, engine.isAwaitingFirstFrame, engine.status != .idle {
+            engine.pause()
+            return
+        }
         // Skipping forward from the very end has nowhere to go: like Play/Pause, it answers the question.
         let skipsPastEnd: Bool
         if case .skipForward = command { skipsPastEnd = engine.eofReached } else { skipsPastEnd = false }
