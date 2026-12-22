@@ -1,0 +1,188 @@
+import Foundation
+#if os(tvOS)
+import AVFAudio
+import UIKit
+#endif
+
+/// One per engine. Each load gets its own observers, so a queued event from a previous
+/// item cannot control the new one. macOS leaves audio routing to the system.
+@MainActor
+public final class HeadphonePlayback {
+    private var item: Item?
+
+    public init() {}
+
+    /// Supply playback intent (including buffering), not the instantaneous output rate:
+    /// AVPlayer may already have stopped its clock by the time a disconnect arrives.
+    /// Return nil for an ended, failed or otherwise inactive item. Capture the engine weakly.
+    public func start(isPlaying: @escaping @MainActor () -> Bool?, setPlaying: @escaping @MainActor (Bool) -> Void) {
+        #if os(tvOS)
+        stop()
+        let session = AVAudioSession.sharedInstance()
+        let current = Item(route: Route(session.currentRoute), isPlaying: isPlaying, setPlaying: setPlaying)
+        item = current
+        current.observe(session)
+        // Have the system cut audio at disconnect, before a main-thread pause can run.
+        try? session.setPrefersInterruptionOnRouteDisconnect(true)
+        #endif
+    }
+
+    /// Explicit transport commands supersede our pause, even a second Pause.
+    public func cancelResume() { item?.cancelResume() }
+
+    public func stop() { item = nil }
+
+    enum Route: Equatable, Sendable {
+        case headphones(Set<String>)
+        case other(Set<String>)
+    }
+
+    enum Event: Sendable {
+        case lost(previous: Route?)
+        case changed
+        case override
+        case interrupted
+        case recommendation(resume: Bool)
+        case cancel
+    }
+
+    @MainActor
+    final class Item {
+        private enum Pause {
+            case headphones(Route)
+            case interruption(Route)
+            case unidentifiedDisconnect
+        }
+
+        private var pending: Pause?
+        private var route: Route
+        private let isPlaying: () -> Bool?
+        private let setPlaying: (Bool) -> Void
+        #if os(tvOS)
+        private var observers: [NSObjectProtocol] = []
+        isolated deinit {
+            for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        }
+        #endif
+
+        init(route: Route, isPlaying: @escaping () -> Bool?, setPlaying: @escaping (Bool) -> Void) {
+            self.route = route
+            self.isPlaying = isPlaying
+            self.setPlaying = setPlaying
+        }
+
+        func cancelResume() { pending = nil }
+
+        func receive(_ event: Event, current: Route, active: Bool, activate: () -> Bool) {
+            let last = route
+            guard let playing = isPlaying() else { return cancelResume() }
+            if !active { cancelResume() }
+
+            switch event {
+            case .cancel, .override:
+                route = current
+                cancelResume()
+            case .lost(let previous):
+                route = current
+                let old = previous ?? last
+                if playing { setPlaying(false) }
+                guard active else { return }
+                // The route and interruption notifications can arrive in either order.
+                // Only the first pause owns resumption; a later previousRoute may identify it.
+                if playing { pending = .unidentifiedDisconnect }
+                if case .unidentifiedDisconnect = pending, case .headphones = old {
+                    pending = .headphones(old)
+                }
+            case .changed:
+                guard last != current else { return }
+                route = current
+                if case .headphones = last, case .other = current, playing {
+                    // Some devices reconfigure the route without an unavailable notification.
+                    setPlaying(false)
+                    if active { pending = .headphones(last) }
+                } else if case .headphones(let expected) = pending {
+                    if current == expected {
+                        resume(ifPaused: !playing, activate: activate)
+                    } else if case .other = current, last == expected || last == .other([]) {
+                        // Disconnect may be reported before the fallback route settles.
+                        return
+                    } else {
+                        cancelResume()
+                    }
+                } else {
+                    cancelResume()
+                }
+            case .interrupted:
+                cancelResume()
+                if playing {
+                    setPlaying(false)
+                    if active { pending = .interruption(last) }
+                }
+            case .recommendation(let resume):
+                // A recommendation alone is never permission to play on the fallback output.
+                guard resume else { return cancelResume() }
+                if case .interruption(let original) = pending, original == current {
+                    self.resume(ifPaused: !playing, activate: activate)
+                }
+            }
+        }
+
+        private func resume(ifPaused paused: Bool, activate: () -> Bool) {
+            cancelResume()
+            guard paused, activate(), isPlaying() == false else { return }
+            setPlaying(true)
+        }
+    }
+}
+
+#if os(tvOS)
+private extension HeadphonePlayback.Route {
+    init(_ route: AVAudioSessionRouteDescription) {
+        let outputs = route.outputs
+        let ids = Set(outputs.map(\.uid))
+        let personal: Set<AVAudioSession.Port> = [.headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE]
+        self = !ids.isEmpty && !ids.contains("") && outputs.allSatisfy { personal.contains($0.portType) }
+            ? .headphones(ids) : .other(ids)
+    }
+}
+
+private extension HeadphonePlayback.Item {
+    func observe(_ session: AVAudioSession) {
+        func listen(_ name: Notification.Name, _ decode: @escaping @Sendable (Notification) -> HeadphonePlayback.Event?) {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                guard let event = decode(note) else { return }
+                MainActor.assumeIsolated {
+                    let current = HeadphonePlayback.Route(session.currentRoute)
+                    self?.receive(event, current: current, active: UIApplication.shared.applicationState == .active) {
+                        do { try session.setActive(true) } catch { return false }
+                        return UIApplication.shared.applicationState == .active && HeadphonePlayback.Route(session.currentRoute) == current
+                    }
+                }
+            })
+        }
+
+        listen(AVAudioSession.routeChangeNotification) { note in
+            let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            switch reason.flatMap(AVAudioSession.RouteChangeReason.init(rawValue:)) {
+            case .oldDeviceUnavailable:
+                let previous = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+                return .lost(previous: previous.map(HeadphonePlayback.Route.init))
+            case .override: return .override
+            case .wakeFromSleep: return .cancel
+            default: return .changed
+            }
+        }
+        listen(AVAudioSession.didBecomeInactiveNotification) { note in
+            guard let context = note.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext,
+                  context.source == .system else { return .cancel }
+            return context.interruptionContext?.reason == .routeDisconnected ? .lost(previous: nil) : .interrupted
+        }
+        listen(AVAudioSession.resumptionRecommendationNotification) { note in
+            let context = note.userInfo?[AVAudioSession.resumptionContextKey] as? AVAudioSession.ResumptionContext
+            return .recommendation(resume: context?.recommendation == .shouldResume)
+        }
+        listen(UIApplication.willResignActiveNotification) { _ in .cancel }
+        listen(AVAudioSession.mediaServicesWereResetNotification) { _ in .cancel }
+    }
+}
+#endif

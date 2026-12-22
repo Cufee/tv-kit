@@ -60,6 +60,14 @@ struct WatchView: View {
 
 On tvOS the player handles remote input. On macOS, supply `\.playerHost` to route keys to the player and `\.tvFocusBridge` to connect your focus system. Run `swift test` on macOS to test both products.
 
+### Headphone removal on tvOS
+
+Keep a [HeadphonePlayback](Sources/TVPlayerKit/HeadphonePlayback.swift) per engine. Start it with each load, call `cancelResume()` on explicit Play or Pause (even if already paused), and `stop()` when replacing or closing the player. Supply playback intent through loading and buffering. A zero AVPlayer rate alone cannot distinguish a viewer pause from a system pause. Keep the app's remote commands, but remove separate interruption and route transport handlers.
+
+The kit requests an audio interruption at disconnect and pauses the engine on route loss. Automatic return requires the same active load and the original headphone outputs, with no speaker mixed in. An output override or leaving the app cancels the return. Ordinary interruptions still require a system recommendation to resume on the unchanged route.
+
+tvOS doesn't expose an in-ear sensor to media apps. It can send ordinary Play and Pause commands without identifying their source. If the headphones stay connected and send no command, interruption or route change, the app cannot detect removal. Bluetooth ports can also represent speakers, so the kit matches output identifiers rather than assuming any newly connected Bluetooth device is safe.
+
 ## License
 
 [MIT](LICENSE)
