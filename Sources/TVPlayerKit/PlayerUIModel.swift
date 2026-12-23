@@ -60,7 +60,7 @@ public final class PlayerUIModel {
     /// inside a paused click preview, like the clicks, waits for Select.
     public var scrubHint: String {
         guard scanDirection != 0, scanBeganPreview else { return "Select to play from here  ·  Back to cancel" }
-        return scanResumesPlayback ? "Release to play from here  ·  Back to cancel" : "Release to go here  ·  Back to cancel"
+        return implicitResume == .scan ? "Release to play from here  ·  Back to cancel" : "Release to go here  ·  Back to cancel"
     }
 
     public struct Chip: Equatable, Sendable {
@@ -82,8 +82,19 @@ public final class PlayerUIModel {
     private var scanSpeed: Double = 0
     /// How the last scan ended, so holding again right away keeps its speed.
     private var lastScan: (direction: Int, speed: Double, endedAt: Date) = (0, 0, .distantPast)
-    /// The scan started while the video played: cancelling it plays again.
-    private var scanResumesPlayback = false
+    /// During a UI pause the engine sees no playback to interrupt. Watch only while the UI
+    /// can restart it, including the gap from dismissing Still Watching to leaving EOF.
+    private enum ImplicitResume { case scan, stillWatching, afterEnd }
+    private let resumeObserver = HeadphonePlayback()
+    private var implicitResume: ImplicitResume? {
+        didSet {
+            if implicitResume == nil {
+                resumeObserver.stop()
+            } else if oldValue == nil {
+                resumeObserver.startPauseOnly { [weak self] in self?.implicitResume = nil }
+            }
+        }
+    }
     private var scanBeganPreview = true
     /// The pending skip went backwards and told the session so.
     private var pendingSkipRewound = false
@@ -280,6 +291,7 @@ public final class PlayerUIModel {
     }
 
     public func playerDidDisappear() {
+        implicitResume = nil
         loadingReveal.reset()
         bufferingReveal.reset()
         loadingChangeSourceReveal.reset()
@@ -301,6 +313,7 @@ public final class PlayerUIModel {
     /// The app switched to another source of the same video: an undo or a skip still coalescing
     /// belongs to the old file and is dropped.
     public func sourceChanged() {
+        implicitResume = nil
         clearUndo()
         cancelPendingSkip(replaced: false)
     }
@@ -358,7 +371,7 @@ public final class PlayerUIModel {
             lastItemID = id
         }
         stillWatchingAsked = false
-        resumesAfterEnd = false
+        implicitResume = nil
         updateAutoNextHold()
         clearUndo()
         cancelPendingSkip(replaced: false)
@@ -410,8 +423,6 @@ public final class PlayerUIModel {
     /// Episodes in a row, before the one playing, that played to their end with no press.
     private var untouchedInARow = 0
     private var autoNextHeld = false
-    /// The question went away while the file sat at its end: play once a rewind leaves the end.
-    private var resumesAfterEnd = false
     /// The last episode that played, so a nil gap or the same episode again isn't counted as a new one.
     private var lastItemID: String?
     /// A press came after the question went up, so a countdown going away is the viewer's doing.
@@ -433,31 +444,40 @@ public final class PlayerUIModel {
     /// Up Next began counting down: on the episode that makes the count, ask first.
     public func autoNextPhaseChanged(_ phase: PlayerAutoNextPhase) {
         // The countdown went away under the question (a rewind, a restart): nothing is coming to ask
-        // about, so the card and the hold go with it. Playback stays paused until the viewer resumes.
+        // about, so the card and the hold go with it.
         // An app that reads the question's own pause as a cancel reports idle with nobody pressing
         // anything: the question stays.
         if stillWatchingAsked, phase == .idle || phase == .dismissed, pressedSinceAsked {
             stillWatchingAsked = false
             updateAutoNextHold()
-            // The question paused playback, not the viewer, who just answered with a press. A rewind
-            // from the very end clears the countdown before its seek leaves the end: play once it has.
-            if engine.eofReached { resumesAfterEnd = true } else { engine.play() }
+            // A rewind can clear the countdown before its seek leaves the end.
+            if implicitResume == .stillWatching {
+                if engine.eofReached {
+                    implicitResume = .afterEnd
+                } else {
+                    implicitResume = nil
+                    engine.play()
+                }
+            }
             syncNowPlaying()
             return
         }
         guard case .countdown = phase, !stillWatchingAsked, !pressedThisEpisode,
               let limit = session.stillWatchingAfter, limit > 0, untouchedInARow + 1 >= limit else { return }
+        // Loss may have paused the engine before the countdown reached the UI. Even at EOF,
+        // the question can only undo a pause it made itself.
+        implicitResume = engine.isPaused ? nil : .stillWatching
         stillWatchingAsked = true
         pressedSinceAsked = false
         updateAutoNextHold()
-        engine.pause()
+        if implicitResume == .stillWatching { engine.pause() }
         syncNowPlaying()
     }
 
     public func endOfFileChanged(_ reachedEnd: Bool) {
         endOfSeriesTask?.cancel()
-        if !reachedEnd, resumesAfterEnd {
-            resumesAfterEnd = false
+        if !reachedEnd, implicitResume == .afterEnd {
+            implicitResume = nil
             engine.play()
             syncNowPlaying()
         }
@@ -472,6 +492,7 @@ public final class PlayerUIModel {
     /// The app is going to the background: nothing half-done waits for the viewer's return. A scrub is
     /// dropped, a scan stops, and the chip and any panel close.
     public func appWillLeave() {
+        implicitResume = nil
         cancelScrub()
         stopScanning()
         chipTask?.cancel()
@@ -508,7 +529,7 @@ public final class PlayerUIModel {
             }
             lastPlayPauseAt = now
             lastPlayPauseCommand = command
-            resumesAfterEnd = false
+            implicitResume = nil
         default:
             break
         }
@@ -523,6 +544,7 @@ public final class PlayerUIModel {
         if case .skipForward = command { skipsPastEnd = engine.eofReached } else { skipsPastEnd = false }
         if stillWatchingAsked, command == .playPause || command == .play || skipsPastEnd {
             // Still here: the credits play on and the countdown carries on from where it stopped.
+            implicitResume = nil
             stillWatchingAsked = false
             updateAutoNextHold()
             // At the end of the file there is nothing left to play (and some engines replay from the
@@ -690,7 +712,6 @@ public final class PlayerUIModel {
     private func dropPreview() {
         clearFallbackJump()
         stopScanning()
-        scanResumesPlayback = false
         isScrubbing = false
     }
 
@@ -796,7 +817,6 @@ public final class PlayerUIModel {
         case .commitScrub:
             let target = scrubPreviewTime
             stopScanning()
-            scanResumesPlayback = false
             isScrubbing = false
             engine.seek(to: target)
             engine.play()
@@ -805,7 +825,7 @@ public final class PlayerUIModel {
         case .cancelScrub:
             // Back while scrubbing returns to where the viewer paused, still paused; a scan begun while
             // playing goes back to playing from where it started.
-            let resume = scanResumesPlayback
+            let resume = implicitResume == .scan
             cancelScrub()
             if resume {
                 engine.play()
@@ -829,7 +849,7 @@ public final class PlayerUIModel {
             // still commits it and Back still returns to where they paused.
             scanBeganPreview = !isScrubbing
             if !isScrubbing {
-                scanResumesPlayback = !engine.isPaused
+                if !engine.isPaused { implicitResume = .scan }
                 beginScrub()
             }
             // The speed scales with the length and doubles each second held, up to a ceiling; a hold
@@ -867,7 +887,7 @@ public final class PlayerUIModel {
             if scanDirection != 0, isScrubbing, !scanBeganPreview {
                 stopScanning()
             } else if scanDirection != 0, isScrubbing {
-                if scanResumesPlayback {
+                if implicitResume == .scan {
                     perform(.commitScrub)
                 } else {
                     let target = scrubPreviewTime
@@ -919,6 +939,7 @@ public final class PlayerUIModel {
                 dismissedSkipKeys.insert(key)
             }
         case .playNextEpisode(let confirmFirst):
+            implicitResume = nil
             stillWatchingAsked = false
             updateAutoNextHold()
             changeEpisode(delta: 1, confirmFirst: confirmFirst)
@@ -926,6 +947,7 @@ public final class PlayerUIModel {
             changeEpisode(delta: -1, confirmFirst: confirmFirst)
         case .dismissUpNext where stillWatchingAsked:
             // Back on "Still Watching?" stops for the night.
+            implicitResume = nil
             stillWatchingAsked = false
             updateAutoNextHold()
             session.dismissAutoNext()
@@ -1001,6 +1023,7 @@ public final class PlayerUIModel {
     }
 
     private func stopScanning() {
+        if implicitResume == .scan { implicitResume = nil }
         guard scanDirection != 0 || scanTask != nil else { return }
         lastScan = (scanDirection, scanSpeed, Date())
         scanTask?.cancel()
