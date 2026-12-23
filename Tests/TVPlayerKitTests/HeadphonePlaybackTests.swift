@@ -183,6 +183,32 @@ final class HeadphonePlaybackTests: XCTestCase {
         XCTAssertEqual(pauses, 4)
     }
 
+    func testRecheckPausesBeforeStartWithoutWaitingForRouteNotification() {
+        for replacement in [tv, .other([]), .headphones(["B"])] {
+            var pauses = 0
+            let observer = HeadphonePlayback.Item(route: phones, onPause: { pauses += 1 })
+            observer.receive(.cancel, current: .other([]), active: false) { false }
+            observer.recheckRoute(phones)
+            XCTAssertEqual(pauses, 0)
+            observer.receive(.cancel, current: .other([]), active: false) { false }
+            observer.recheckRoute(replacement)
+            XCTAssertEqual(pauses, 1)
+            observer.receive(.changed, current: replacement, active: true) { false }
+            XCTAssertEqual(pauses, 1)
+        }
+        var pauses = 0
+        let observer = HeadphonePlayback.Item(route: tv, onPause: { pauses += 1 })
+        observer.receive(.cancel, current: phones, active: false) { false }
+        observer.recheckRoute(tv)
+        XCTAssertEqual(pauses, 1)
+
+        send(.lost(previous: phones), tv)
+        item.recheckRoute(phones)
+        XCTAssertEqual(commands, [false])
+        send(.changed, phones)
+        XCTAssertEqual(commands, [false, true])
+    }
+
     #if os(tvOS)
     private func disconnect() {
         NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: AVAudioSession.sharedInstance(),

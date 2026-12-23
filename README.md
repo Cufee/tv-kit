@@ -66,7 +66,7 @@ Keep a [HeadphonePlayback](Sources/TVPlayerKit/HeadphonePlayback.swift) per engi
 
 The kit requests an audio interruption at disconnect and pauses the engine on route loss. Automatic return requires the same active load and the original headphone outputs, with no speaker mixed in. An output override or leaving the app cancels the return. Ordinary interruptions still require a system recommendation to resume on the unchanged route.
 
-When waiting for a replacement load with no engine playing, use `startPauseOnly(onPause:)` to revoke pending playback on the same losses and interruptions. This replaces the current observer without configuring or activating audio. It never resumes playback. Call `start` for the new load or `stop()` when cancelling.
+Keep a separate `HeadphonePlayback` running `startPauseOnly(onPause:)` across automatic replacements. Call `recheckRoute()` after activating audio, before reading the pause flag for the new load. If the headphones changed, it calls your pause handler synchronously, even when the notification is still queued. It never activates audio or resumes playback. Call `stop()` when closing the player.
 
 tvOS doesn't expose an in-ear sensor to media apps. It can send ordinary Play and Pause commands without identifying their source. If the headphones stay connected and send no command, interruption or route change, the app cannot detect removal. Bluetooth ports can also represent speakers, so the kit matches output identifiers rather than assuming any newly connected Bluetooth device is safe.
 

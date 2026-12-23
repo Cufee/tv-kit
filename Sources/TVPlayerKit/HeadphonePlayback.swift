@@ -39,6 +39,14 @@ public final class HeadphonePlayback {
         #endif
     }
 
+    /// After activation, check for a route change whose notification may still be queued.
+    /// Only a pause-only observer can call its handler here, before this method returns.
+    public func recheckRoute() {
+        #if os(tvOS)
+        item?.recheckRoute(Route(AVAudioSession.sharedInstance().currentRoute))
+        #endif
+    }
+
     /// Explicit transport commands supersede our pause, even a second Pause.
     public func cancelResume() { item?.cancelResume() }
 
@@ -97,6 +105,11 @@ public final class HeadphonePlayback {
 
         func cancelResume() { pending = nil }
 
+        func recheckRoute(_ current: Route) {
+            guard !allowsResume else { return }
+            receive(.changed, current: current, active: false) { false }
+        }
+
         func receive(_ event: Event, current: Route, active: Bool, activate: () -> Bool) {
             let last = route
             guard let playing = isPlaying() else { return cancelResume() }
@@ -105,14 +118,18 @@ public final class HeadphonePlayback {
 
             switch event {
             case .cancel:
-                route = current
+                // Deactivation may temporarily hide the outputs. Compare the last known
+                // headphones with the actual route when the host activates again.
                 cancelResume()
+                if !allowsResume, case .headphones = last { return }
+                route = current
             case .override(let previous):
                 // An explicit output change can remove headphones, but never grants a return.
                 route = current
                 cancelResume()
-                let old = previous ?? last
-                if case .headphones = old, old != current, playing { setPlaying(false) }
+                guard playing else { return }
+                if case .headphones = last, last != current { setPlaying(false) }
+                else if case .headphones = previous, previous != current { setPlaying(false) }
             case .lost(let previous):
                 route = current
                 let old = previous ?? last

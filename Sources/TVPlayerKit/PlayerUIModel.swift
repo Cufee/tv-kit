@@ -451,6 +451,7 @@ public final class PlayerUIModel {
             stillWatchingAsked = false
             updateAutoNextHold()
             // A rewind can clear the countdown before its seek leaves the end.
+            resumeObserver.recheckRoute()
             if implicitResume == .stillWatching {
                 if engine.eofReached {
                     implicitResume = .afterEnd
@@ -476,6 +477,7 @@ public final class PlayerUIModel {
 
     public func endOfFileChanged(_ reachedEnd: Bool) {
         endOfSeriesTask?.cancel()
+        if !reachedEnd { resumeObserver.recheckRoute() }
         if !reachedEnd, implicitResume == .afterEnd {
             implicitResume = nil
             engine.play()
@@ -825,6 +827,7 @@ public final class PlayerUIModel {
         case .cancelScrub:
             // Back while scrubbing returns to where the viewer paused, still paused; a scan begun while
             // playing goes back to playing from where it started.
+            resumeObserver.recheckRoute()
             let resume = implicitResume == .scan
             cancelScrub()
             if resume {
@@ -887,6 +890,7 @@ public final class PlayerUIModel {
             if scanDirection != 0, isScrubbing, !scanBeganPreview {
                 stopScanning()
             } else if scanDirection != 0, isScrubbing {
+                resumeObserver.recheckRoute()
                 if implicitResume == .scan {
                     perform(.commitScrub)
                 } else {
