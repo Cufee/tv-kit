@@ -3,14 +3,62 @@ import SwiftUI
 /// A settings list made of SwiftUI's own controls. On the Mac, buttons, toggles and `LabeledContent`
 /// inside become tvOS's rows, and a row that isn't a control is one focus skips.
 public struct TVList<Content: View>: View {
+    let title: String?
+    let style: TVListStyle
     let content: Content
+    #if os(macOS)
+    @State private var isScrolled = false
+    #endif
 
-    public init(@ViewBuilder content: () -> Content) { self.content = content() }
+    /// - Parameter title: Shown above the list, for a page opened from another. Rows fade out under it.
+    public init(_ title: String? = nil, style: TVListStyle = .grouped, @ViewBuilder content: () -> Content) {
+        (self.title, self.style) = (title, style)
+        self.content = content()
+    }
 
     public var body: some View {
         #if os(tvOS)
-        List { content }.listStyle(.grouped)
+        Group {
+            switch style {
+            case .grouped: List { content }.listStyle(.grouped)
+            case .plain: List { content }
+            }
+        }
+        .modifier(PageTitle(title: title))
         #else
+        if let title {
+            VStack(spacing: 23) {
+                Text(title)
+                    .font(.tv(.title2, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.25))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(height: 67)
+                    .accessibilityAddTraits(.isHeader)
+                list
+                    .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 1 } action: { isScrolled = $1 }
+                    .mask {
+                        VStack(spacing: 0) {
+                            LinearGradient(colors: [.black.opacity(isScrolled ? 0 : 1), .black], startPoint: .top, endPoint: .bottom)
+                                .frame(height: 83)
+                                // The first row grows past the top when focused.
+                                .padding(.top, isScrolled ? 0 : -40)
+                            Rectangle()
+                        }
+                        .padding(.horizontal, -80)
+                        .padding(.bottom, -80)
+                        .animation(.easeOut(duration: 0.2), value: isScrolled)
+                    }
+            }
+            .padding(.top, 55)
+        } else {
+            list
+        }
+        #endif
+    }
+
+    #if os(macOS)
+    private var list: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Group(sections: content) { sections in
@@ -19,17 +67,35 @@ public struct TVList<Content: View>: View {
                     }
                 }
             }
-            .padding(.bottom, 37)
+            .padding(.bottom, style == .plain ? 14 : 37)
         }
+        .environment(\.listStyle, style)
         .scrollIndicators(.never)
         // Focused rows grow past the edges.
         .scrollClipDisabled()
         .tvButtonStyle(RowStyle())
         .toggleStyle(SwitchStyle())
         .labeledContentStyle(ValueStyle())
-        #endif
+    }
+    #endif
+}
+
+/// tvOS's two looks for a list.
+public enum TVListStyle: Sendable {
+    /// Rows on platters, with small headers.
+    case grouped
+    /// The look a `List` has by default: rows without platters, with larger headers.
+    case plain
+}
+
+#if os(tvOS)
+private struct PageTitle: ViewModifier {
+    let title: String?
+    func body(content: Content) -> some View {
+        if let title { content.navigationTitle(title) } else { content }
     }
 }
+#endif
 
 public struct TVListSection<Content: View>: View {
     let title: String?
@@ -80,6 +146,7 @@ private enum RowMetrics {
 }
 
 private extension EnvironmentValues {
+    @Entry var listStyle = TVListStyle.grouped
     @Entry var rowHasChevron = false
     @Entry var toggleHeight = RowMetrics.toggleHeight
     /// The least height of the row a control fills.
@@ -89,18 +156,45 @@ private extension EnvironmentValues {
 private struct SectionRows: View {
     let section: SectionConfiguration
     let isFirst: Bool
+    @Environment(\.listStyle) private var style
 
     var body: some View {
-        if section.header.isEmpty {
-            Color.clear.frame(height: isFirst ? 35 : 28)
-        } else {
-            section.header
-                .textCase(.uppercase)
+        switch style {
+        case .grouped:
+            if section.header.isEmpty {
+                Color.clear.frame(height: isFirst ? 35 : 28)
+            } else {
+                section.header
+                    .textCase(.uppercase)
+                    .modifier(CaptionText())
+                    .padding(.top, isFirst ? 6 : 27)
+                    .padding(.bottom, 6)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            rows
+            section.footer
                 .modifier(CaptionText())
-                .padding(.top, isFirst ? 6 : 27)
-                .padding(.bottom, 6)
-                .accessibilityAddTraits(.isHeader)
+                .padding(.top, 20)
+        case .plain:
+            VStack(alignment: .leading, spacing: 0) {
+                section.header
+                    .font(.tv(.headline, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.3))
+                    .padding(.horizontal, RowMetrics.inset)
+                    .accessibilityAddTraits(.isHeader)
+                rows
+                section.footer
+                    .font(.tv(.body))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, RowMetrics.inset)
+                    .padding(.vertical, 7)
+                    .padding(.top, RowMetrics.gap)
+            }
+            .padding(.top, isFirst ? -2.5 : RowMetrics.gap)
         }
+    }
+
+    private var rows: some View {
         VStack(spacing: RowMetrics.gap) {
             ForEach(section.content) { row in
                 row
@@ -109,12 +203,10 @@ private struct SectionRows: View {
                     .padding(.horizontal, RowMetrics.inset)
                     .padding(.vertical, RowMetrics.verticalInset)
                     .frame(maxWidth: .infinity, minHeight: RowMetrics.height, alignment: .leading)
-                    .background(.white.opacity(0.097), in: RoundedRectangle(cornerRadius: RowMetrics.height / 2, style: .continuous))
+                    .background(.white.opacity(style == .grouped ? 0.097 : 0),
+                                in: RoundedRectangle(cornerRadius: RowMetrics.height / 2, style: .continuous))
             }
         }
-        section.footer
-            .modifier(CaptionText())
-            .padding(.top, 20)
     }
 }
 
