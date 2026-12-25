@@ -451,7 +451,7 @@ public final class TVFocusEngine {
         previous?.actions.focusObservers.forEach { $0(false) }
         // SwiftUI takes focus from the old control itself. Telling it too left a shared binding at nil.
         if mirror { control.setSystemFocus(true) }
-        scroller.reveal(control)
+        scroller.reveal(control, from: previous)
     }
 
     /// SwiftUI moved its focus, because a view set its `@FocusState`: follow it.

@@ -15,7 +15,7 @@ final class FocusScroller: NSObject {
     /// The page with focus rests away from its top, or is heading there.
     private(set) var isPageScrolled = false
     @ObservationIgnored private weak var page: NSScrollView?
-    @ObservationIgnored private var revealed: (control: FocusControl, time: CFTimeInterval)?
+    @ObservationIgnored private var revealed: (control: FocusControl, previous: FocusControl?, time: CFTimeInterval)?
 
     private final class Motion {
         weak var scroll: NSScrollView?
@@ -100,18 +100,18 @@ final class FocusScroller: NSObject {
     }
 
     /// Scrolls every scroll view around `control` so it shows with room for its lift.
-    func reveal(_ control: FocusControl) {
-        revealed = (control, CACurrentMediaTime())
-        show(control)
+    func reveal(_ control: FocusControl, from previous: FocusControl?) {
+        revealed = (control, previous, CACurrentMediaTime())
+        show(control, from: previous)
     }
 
     /// Lazy stacks only estimate their size until rows are built, so where the page ends can still move.
     @objc private func contentResized() {
-        guard let (control, time) = revealed, control.isFocused, CACurrentMediaTime() - time < 1 else { return }
-        show(control)
+        guard let (control, previous, time) = revealed, control.isFocused, CACurrentMediaTime() - time < 1 else { return }
+        show(control, from: previous)
     }
 
-    private func show(_ control: FocusControl) {
+    private func show(_ control: FocusControl, from previous: FocusControl?) {
         guard let anchor = control.anchor else { return }
         for scroll in TVFocusEngine.scrolls(around: anchor) {
             if let content = scroll.documentView {
@@ -129,10 +129,13 @@ final class FocusScroller: NSObject {
                 to.y = y
             } else {
                 let others = TVFocusEngine.shared.frames(in: scroll)
+                // Only a move up or down the page goes on to its start or end: on a page that just opened, the
+                // rest may still be loading.
+                let origin = previous?.anchor.flatMap { $0.isDescendant(of: scroll) ? clip.convert($0.bounds, from: $0) : nil } ?? item
                 to.y = FocusGeometry.offset(showing: item.minY...item.maxY, margin: 180, from: to.y, viewport: clip.bounds.height,
                                             content: range.minY...(range.maxY + clip.bounds.height), inset: clip.contentInsets.top,
-                                            isFirst: !others.contains { $0.maxY <= item.minY },
-                                            isLast: !others.contains { $0.minY >= item.maxY })
+                                            isFirst: origin.minY >= item.maxY && !others.contains { $0.maxY <= item.minY },
+                                            isLast: origin.maxY <= item.minY && !others.contains { $0.minY >= item.maxY })
             }
             self.scroll(scroll, to: to)
         }
