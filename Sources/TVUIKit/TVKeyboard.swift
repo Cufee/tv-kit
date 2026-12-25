@@ -237,6 +237,13 @@ private struct SearchField: ViewModifier {
     @State private var height: CGFloat = 256
     @State private var scrolled: CGFloat = 0
     @FocusState private var firstKeyHasFocus: Bool
+    @FocusState private var focusedSuggestion: String?
+
+    /// What the focused suggestion would add to the text.
+    private var completion: Substring {
+        guard let focusedSuggestion, let typed = focusedSuggestion.range(of: text, options: [.anchored, .caseInsensitive]) else { return "" }
+        return focusedSuggestion[typed.upperBound...]
+    }
 
     func body(content: Content) -> some View {
         ZStack(alignment: .top) {
@@ -262,9 +269,9 @@ private struct SearchField: ViewModifier {
                     .font(.system(size: 57, weight: .bold))
                     .foregroundStyle(.white.opacity(0.5))
                     .frame(width: 56)
-                Text(text.isEmpty ? prompt : text)
+                Text("\(Text(text).foregroundStyle(.white.opacity(0.5)))\(text.isEmpty ? prompt[...] : completion)")
                     .font(.tv(.title2, weight: .bold))
-                    .foregroundStyle(.white.opacity(text.isEmpty ? 0.3 : 0.5))
+                    .foregroundStyle(.white.opacity(0.3))
                     .lineLimit(1)
                     .truncationMode(.head)
                 Spacer(minLength: 0)
@@ -287,9 +294,11 @@ private struct SearchField: ViewModifier {
                     .padding(.bottom, 28)
             } else {
                 ScrollView(.horizontal) {
-                    HStack(spacing: 20) {
+                    HStack(spacing: 22) {
                         ForEach(suggestions, id: \.self) { suggestion in
-                            Button(suggestion) { text = suggestion }.tvButtonStyle(SuggestionStyle())
+                            Button(suggestion) { text = suggestion }
+                                .tvButtonStyle(SuggestionStyle(suggestion: suggestion, typed: text))
+                                .tvFocused($focusedSuggestion, equals: suggestion)
                         }
                     }
                     .padding(.horizontal, TVStyle.edge)
@@ -305,21 +314,31 @@ private struct SearchField: ViewModifier {
 }
 
 private struct SuggestionStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { Chip(label: configuration.label) }
+    let suggestion: String
+    let typed: String
 
-    private struct Chip<Label: View>: View {
-        let label: Label
+    func makeBody(configuration: Configuration) -> some View { Chip(suggestion: suggestion, typed: typed) }
+
+    private struct Chip: View {
+        let suggestion: String
+        let typed: String
         @TVControlFocus private var isFocused
 
+        /// The part that matches what the viewer typed stands out.
+        private var label: AttributedString {
+            var label = AttributedString(suggestion)
+            label.foregroundColor = isFocused ? .black : .white.opacity(0.55)
+            if !isFocused, let match = label.range(of: typed, options: .caseInsensitive) { label[match].foregroundColor = .white }
+            return label
+        }
+
         var body: some View {
-            label
-                .font(.tv(.body))
+            Text(label)
+                .font(.tv(.headline))
                 .lineLimit(1)
-                .foregroundStyle(isFocused ? .black : .white)
-                .padding(.horizontal, 23)
+                .padding(.horizontal, 25)
                 .frame(height: 66)
-                .background(Capsule().fill(.white.opacity(isFocused ? 1 : 0)))
-                .tvGlass(in: Capsule(), isShown: !isFocused)
+                .background(Capsule().fill(isFocused ? Color(white: 0.91) : .white.opacity(0.16)))
                 .scaleEffect(isFocused ? TVStyle.capsuleLift : 1)
                 .shadow(color: .black.opacity(isFocused ? 0.4 : 0), radius: 20, y: 12)
                 .animation(TVStyle.focusSpring, value: isFocused)

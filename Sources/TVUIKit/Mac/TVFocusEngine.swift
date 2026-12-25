@@ -426,6 +426,8 @@ public final class TVFocusEngine {
     private func member(of members: [FocusControl], in section: FocusSection?, from origin: CGRect,
                         _ direction: MoveCommandDirection) -> FocusControl {
         members.first(where: \.actions.isSectionEntry)
+            // tvOS returns to the search keyboard at its first letter.
+            ?? members.first { section?.lastFocused != nil && $0.actions.isPageHeader && $0.actions.prefersDefaultFocus }
             ?? members.first { $0 === section?.lastFocused }
             ?? members[FocusGeometry.entry(from: origin, direction, among: members.map(\.frame)) ?? 0]
     }

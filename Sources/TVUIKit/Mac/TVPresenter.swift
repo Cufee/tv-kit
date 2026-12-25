@@ -197,7 +197,7 @@ private struct TVOpenMenu: View {
     var body: some View {
         ZStack {
             if menu.card != nil { dimming }
-            TVMenuPanel(actions: menu.actions, opened: submenus.first?.opener.id, position: position) { choose($0, at: 0) }
+            TVMenuPanel(actions: menu.actions, opened: submenus.first?.opener.id, staysBelow: menu.card == nil, position: position) { choose($0, at: 0) }
             ForEach(Array(submenus.enumerated()), id: \.element.opener.id) { i, submenu in
                 TVMenuPanel(actions: submenu.opener.children, opened: submenus.dropFirst(i + 1).first?.opener.id, position: { size, screen in
                     CGPoint(x: min(submenu.row.maxX - 36, screen.width - 40 - size.width),
@@ -262,6 +262,8 @@ private struct TVMenuPanel: View {
     let actions: [TVMenuAction]
     /// The row whose submenu is showing.
     let opened: TVMenuAction.ID?
+    /// A pull-down scrolls rather than cover its button.
+    var staysBelow = false
     let position: (_ size: CGSize, _ screen: CGSize) -> CGPoint
     let choose: (TVMenuAction) -> Void
     @State private var contentHeight: CGFloat = 0
@@ -272,15 +274,17 @@ private struct TVMenuPanel: View {
     var body: some View {
         GeometryReader { screen in
             // tvOS leaves room for the arrow of a row that opens another menu.
-            let size = CGSize(width: (actions.contains { !$0.children.isEmpty } ? 430 : 408) + 2 * Self.padding,
-                              height: min(contentHeight, screen.size.height - Self.safeArea.top - Self.safeArea.bottom))
+            let width = (actions.contains { !$0.children.isEmpty } ? 430 : 408) + 2 * Self.padding
+            let top = position(CGSize(width: width, height: 0), screen.size).y
+            let room = screen.size.height - Self.safeArea.bottom - (staysBelow && top < screen.size.height / 2 ? top : Self.safeArea.top)
+            let size = CGSize(width: width, height: min(contentHeight, room))
             let origin = position(size, screen.size)
             ViewThatFits(in: .vertical) {
                 rows
                 ScrollView { rows }
             }
             .frame(width: size.width)
-            .frame(maxHeight: screen.size.height - Self.safeArea.top - Self.safeArea.bottom, alignment: .top)
+            .frame(maxHeight: room, alignment: .top)
             .fixedSize(horizontal: false, vertical: true)
             .tvGlass(in: RoundedRectangle(cornerRadius: 50, style: .continuous))
             .shadow(color: .black.opacity(0.35), radius: 40, y: 20)
