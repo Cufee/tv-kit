@@ -1,0 +1,55 @@
+#if os(macOS)
+import CoreGraphics
+import Testing
+@testable import TVUIKit
+
+private func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat = 100, _ h: CGFloat = 100) -> CGRect {
+    CGRect(x: x, y: y, width: w, height: h)
+}
+
+@Test func rightPrefersTheSameRowOverANearerItemAbove() {
+    #expect(FocusGeometry.best(from: rect(0, 500), .right, among: [rect(120, 360), rect(260, 500)]) == 1)
+}
+
+@Test func rightAtTheEndOfARowStaysPut() {
+    // The last poster of a short row, with a tab up and to the right.
+    #expect(FocusGeometry.best(from: rect(360, 1180, 240, 465), .right, among: [rect(597, 54, 130, 52)]) == nil)
+}
+
+@Test func downFromAWideButtonPicksTheItemUnderItsCentre() {
+    let row = (0..<6).map { rect(CGFloat($0) * 300, 400, 200, 300) }
+    #expect(FocusGeometry.best(from: rect(600, 100, 400, 80), .down, among: row) == 2)
+}
+
+@Test func nothingBehindTheArrowIsATarget() {
+    let left = rect(300, 500), levelButNotRight = rect(480, 300, 100, 500)
+    #expect(FocusGeometry.best(from: rect(500, 500), .right, among: [left, levelButNotRight]) == nil)
+    #expect(FocusGeometry.best(from: rect(500, 500), .left, among: [left, levelButNotRight]) == 0)
+}
+
+@Test func enteringARowLandsUnderWhereFocusCameFrom() {
+    let row = [rect(0, 400), rect(300, 400), rect(620, 400), rect(940, 400)]
+    #expect(FocusGeometry.entry(from: rect(640, 100), .down, among: row) == 2)
+}
+
+/// Rests measured in the tvOS simulator: eight rows, 311 and 470 pt high by turns, in a 1080 pt page.
+@Test(arguments: [
+    // (item, offset before, offset after)
+    (441.0...911.0, 0.0, 11.0),         // down: its end stops 180 pt from the bottom
+    (1015.0...1326.0, 11.0, 426.0),
+    (1430.0...1900.0, 426.0, 1000.0),
+    (1015.0...1326.0, 1000.0, 835.0),   // up: its start stops 180 pt from the top
+    (441.0...911.0, 835.0, 0.0),        // it also shows at the very top, so the page goes there
+    (2004.0...2315.0, 1000.0, 1415.0),
+    (3582.0...4052.0, 2900.0, 3006.0),  // and at the very end
+] as [(ClosedRange<Double>, Double, Double)])
+func pagesRestWhereTVOSRestsThem(item: ClosedRange<Double>, before: Double, after: Double) {
+    let rest = FocusGeometry.offset(showing: CGFloat(item.lowerBound)...CGFloat(item.upperBound), margin: 180,
+                                    from: CGFloat(before), viewport: 1080, content: 0...4086)
+    #expect(rest == CGFloat(after))
+}
+
+@Test func anItemTooTallForThePageShowsFromItsStart() {
+    #expect(FocusGeometry.offset(showing: 2000...3500, margin: 180, from: 0, viewport: 1080, content: 0...9000) == 2000)
+}
+#endif

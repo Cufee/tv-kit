@@ -1,0 +1,77 @@
+#if os(macOS)
+import CoreGraphics
+import SwiftUI
+
+/// The geometry of a tvOS focus move. Frames are in window coordinates with y growing downward.
+enum FocusGeometry {
+    /// How far `target` is from `origin` in `direction`, or nil when it isn't that way: it must start
+    /// past the origin's centre and reach past its far edge, and a sideways target must share some
+    /// height with the origin. A target outside the origin's column pays for the gap and a fixed step,
+    /// so the control right below wins over a nearer one off to the side.
+    static func score(from origin: CGRect, to target: CGRect, _ direction: MoveCommandDirection) -> CGFloat? {
+        let along: CGFloat
+        switch direction {
+        case .right:
+            guard target.minX >= origin.midX, target.maxX > origin.maxX + 1 else { return nil }
+            along = max(0, target.minX - origin.maxX)
+        case .left:
+            guard target.maxX <= origin.midX, target.minX < origin.minX - 1 else { return nil }
+            along = max(0, origin.minX - target.maxX)
+        case .down:
+            guard target.minY >= origin.midY, target.maxY > origin.maxY + 1 else { return nil }
+            along = max(0, target.minY - origin.maxY)
+        case .up:
+            guard target.maxY <= origin.midY, target.minY < origin.minY - 1 else { return nil }
+            along = max(0, origin.minY - target.maxY)
+        @unknown default:
+            return nil
+        }
+        switch direction {
+        case .left, .right:
+            // Right at the end of a row does nothing, as on tvOS, rather than climbing to another row.
+            guard target.minY < origin.maxY, target.maxY > origin.minY else { return nil }
+            return along + abs(target.midY - origin.midY) * 0.05
+        default:
+            let gap = max(0, max(target.minX - origin.maxX, origin.minX - target.maxX))
+            return along + gap * 3 + (gap > 0 ? 300 : 0) + abs(target.midX - origin.midX) * 0.05
+        }
+    }
+
+    /// The index of the best target in `direction`, if any is that way.
+    static func best(from origin: CGRect, _ direction: MoveCommandDirection, among targets: [CGRect]) -> Int? {
+        targets.indices
+            .compactMap { i in score(from: origin, to: targets[i], direction).map { (i, $0) } }
+            .min { $0.1 < $1.1 }?.0
+    }
+
+    /// Entering a section: the item closest to where focus came from, measured across the arrow, so Down
+    /// from the third poster of one row lands under it in the next.
+    static func entry(from origin: CGRect, _ direction: MoveCommandDirection, among targets: [CGRect]) -> Int? {
+        func distance(_ target: CGRect) -> CGFloat {
+            let dx = abs(target.midX - origin.midX), dy = abs(target.midY - origin.midY)
+            return direction == .left || direction == .right ? dy + dx * 0.3 : dx + dy * 0.3
+        }
+        return targets.indices.min { distance(targets[$0]) < distance(targets[$1]) }
+    }
+
+    /// Where a scroll view rests on one axis so that `item` shows with `margin` around it, as tvOS does:
+    /// unmoved when it already shows that way, all the way to the end when it shows there too, else just far
+    /// enough. An item too long for the margin is centred, or shows from its start.
+    static func offset(showing item: ClosedRange<CGFloat>, margin: CGFloat, from offset: CGFloat,
+                       viewport: CGFloat, content: ClosedRange<CGFloat>) -> CGFloat {
+        let first = content.lowerBound, last = max(first, content.upperBound - viewport)
+        let room = viewport - (item.upperBound - item.lowerBound)
+        guard room > 0 else { return min(max(item.lowerBound, first), last) }
+        let margin = min(margin, room / 2)
+        if item.lowerBound - margin < offset {
+            let rest = item.upperBound <= first + viewport ? first : item.lowerBound - margin
+            return min(max(rest, first), last)
+        }
+        if item.upperBound + margin > offset + viewport {
+            let rest = item.lowerBound >= last ? last : item.upperBound + margin - viewport
+            return min(max(rest, first), last)
+        }
+        return offset
+    }
+}
+#endif

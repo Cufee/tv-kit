@@ -11,6 +11,17 @@ public enum TVStyle {
     /// The same lift for full-width rows, drawn by the platter alone so the text stays put.
     public static let rowLift = EdgeInsets(top: -4, leading: -12, bottom: -4, trailing: -12)
 
+    #if os(macOS)
+    /// tvOS keeps content this far from the screen's edges.
+    static let safeArea = EdgeInsets(top: 60, leading: 80, bottom: 60, trailing: 80)
+
+    /// tvOS sets a line of system text this much taller than its point size; macOS rounds each line down.
+    static let lineHeight = AttributedString.LineHeight.multiple(factor: 1.1934)
+
+    /// How much a focused card grows, as tvOS's highlight does: its longer side by 40 pt.
+    static func cardLift(_ size: CGSize) -> CGFloat { 1 + 40 / max(size.width, size.height, 1) }
+    #endif
+
     // Cards and shelves. With the 40 pt gap, 6 posters, 4 stills or 3 wide stills fill the 1760 pt between
     // the edges exactly.
     public static let cardGap: CGFloat = 40
@@ -100,13 +111,21 @@ public struct TVArtworkProvider: Equatable, Sendable {
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
 }
 
+public extension View {
+    /// tvOS's Liquid Glass. The Mac's lets far more of the page through, so there it is darkened to match.
+    func tvGlass(in shape: some Shape) -> some View {
+        #if os(tvOS)
+        glassEffect(.regular, in: shape)
+        #else
+        glassEffect(.regular.tint(.black.opacity(0.4)), in: shape)
+        #endif
+    }
+}
+
 extension EnvironmentValues {
     @Entry public var tvArtwork: TVArtworkProvider? = nil
     /// The played part of the timeline.
     @Entry public var tvAccent: Color = .white
-    /// Whether the control being drawn has focus, set by a `TVFocusBridge` on the Mac.
-    @Entry public var tvControlIsFocused = false
-    @Entry public var tvFocusBridge: TVFocusBridge? = nil
     /// Lets row content pick readable colours on the white focus platter.
     @Entry public var tvRowIsFocused = false
 }
@@ -133,15 +152,16 @@ public struct TVArtworkView: View {
     }
 }
 
-/// Whether the control being drawn has focus. On tvOS this is the focus engine's own answer; on the
-/// Mac an app's `TVFocusBridge` reports it, since `\.isFocused` never reaches a button's label there.
+/// Whether the control being drawn has focus. `\.isFocused` never reaches a button's label on the Mac.
 @propertyWrapper
 public struct TVControlFocus: DynamicProperty {
-    @Environment(\.isFocused) private var systemFocus
-    @Environment(\.tvControlIsFocused) private var bridgedFocus
-    @Environment(\.tvFocusBridge) private var bridge
+    #if os(tvOS)
+    @Environment(\.isFocused) private var isFocused
+    #else
+    @Environment(\.controlIsFocused) private var isFocused
+    #endif
     public init() {}
-    public var wrappedValue: Bool { bridge == nil ? systemFocus : bridgedFocus }
+    public var wrappedValue: Bool { isFocused }
 }
 
 /// tvOS 27's capsule button: 66 pt of Liquid Glass at rest; focused, solid white with dark text, 74 pt.

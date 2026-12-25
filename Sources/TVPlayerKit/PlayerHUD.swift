@@ -82,13 +82,8 @@ struct PlayerHUD: View {
                 .accessibilityValue(timelineValue)
                 .tvMoveCommand { direction in
                     switch direction {
-                    #if os(tvOS)
                     // The player's host tells a click from a hold at the press itself.
                     case .left, .right: return true
-                    #else
-                    case .left: model.scrubberMoved(forward: false)
-                    case .right: model.scrubberMoved(forward: true)
-                    #endif
                     case .down:
                         guard let panel = session.downPanel else { return false }
                         model.openPanel(panel)
@@ -105,7 +100,7 @@ struct PlayerHUD: View {
             .padding(.horizontal, TVStyle.edge)
             .padding(.bottom, PlayerLayout.bottomInset)
         }
-        .defaultFocus($focus, startTarget, priority: .userInitiated)
+        .tvDefaultFocus($focus, startTarget)
         .onAppear { focus = startTarget }
         .onChange(of: model.hudPresentation) { _, _ in focus = startTarget }
         .onChange(of: focus, initial: true) { _, target in

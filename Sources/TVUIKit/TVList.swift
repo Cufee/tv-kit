@@ -1,0 +1,196 @@
+import SwiftUI
+
+/// A settings list made of SwiftUI's own controls. On the Mac, buttons, toggles and `LabeledContent`
+/// inside become tvOS's rows, and a row that isn't a control is one focus skips.
+public struct TVList<Content: View>: View {
+    let content: Content
+
+    public init(@ViewBuilder content: () -> Content) { self.content = content() }
+
+    public var body: some View {
+        #if os(tvOS)
+        List { content }.listStyle(.grouped)
+        #else
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Group(sections: content) { sections in
+                    ForEach(sections) { section in
+                        SectionRows(section: section, isFirst: section.id == sections.first?.id)
+                    }
+                }
+            }
+            .padding(.bottom, 37)
+        }
+        .scrollIndicators(.never)
+        // Focused rows grow past the edges.
+        .scrollClipDisabled()
+        .tvButtonStyle(RowStyle())
+        .toggleStyle(SwitchStyle())
+        .labeledContentStyle(ValueStyle())
+        #endif
+    }
+}
+
+public struct TVListSection<Content: View>: View {
+    let title: String?
+    let footer: String?
+    let content: Content
+
+    public init(_ title: String? = nil, footer: String? = nil, @ViewBuilder content: () -> Content) {
+        (self.title, self.footer) = (title, footer)
+        self.content = content()
+    }
+
+    public var body: some View {
+        Section { content } header: {
+            if let title { Text(title) }
+        } footer: {
+            if let footer { Text(footer) }
+        }
+    }
+}
+
+public extension View {
+    /// Marks a row that opens a page. `NavigationLink` draws its own mark on tvOS.
+    func tvListChevron() -> some View {
+        #if os(tvOS)
+        self
+        #else
+        environment(\.rowHasChevron, true)
+        #endif
+    }
+
+    /// Makes a toggle's row as high as the others; tvOS's own are 13 pt higher.
+    func tvListCompactToggle() -> some View {
+        #if os(tvOS)
+        listRowInsets(EdgeInsets(top: -0.5, leading: 17, bottom: -0.5, trailing: 20))
+        #else
+        environment(\.toggleHeight, RowMetrics.height)
+        #endif
+    }
+}
+
+#if os(macOS)
+private enum RowMetrics {
+    static let height: CGFloat = 66
+    static let toggleHeight: CGFloat = 79
+    static let gap: CGFloat = 14
+    static let inset: CGFloat = 20
+    static let verticalInset: CGFloat = 6
+}
+
+private extension EnvironmentValues {
+    @Entry var rowHasChevron = false
+    @Entry var toggleHeight = RowMetrics.toggleHeight
+    /// The least height of the row a control fills.
+    @Entry var rowHeight = RowMetrics.height
+}
+
+private struct SectionRows: View {
+    let section: SectionConfiguration
+    let isFirst: Bool
+
+    var body: some View {
+        if section.header.isEmpty {
+            Color.clear.frame(height: isFirst ? 35 : 28)
+        } else {
+            section.header
+                .textCase(.uppercase)
+                .modifier(CaptionText())
+                .padding(.top, isFirst ? 6 : 27)
+                .padding(.bottom, 6)
+                .accessibilityAddTraits(.isHeader)
+        }
+        VStack(spacing: RowMetrics.gap) {
+            ForEach(section.content) { row in
+                row
+                    .font(.tv(.body))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, RowMetrics.inset)
+                    .padding(.vertical, RowMetrics.verticalInset)
+                    .frame(maxWidth: .infinity, minHeight: RowMetrics.height, alignment: .leading)
+                    .background(.white.opacity(0.097), in: RoundedRectangle(cornerRadius: RowMetrics.height / 2, style: .continuous))
+            }
+        }
+        section.footer
+            .modifier(CaptionText())
+            .padding(.top, 20)
+    }
+}
+
+private struct CaptionText: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.tv(.body, weight: .regular))
+            .foregroundStyle(.white.opacity(0.36))
+            .padding(.horizontal, RowMetrics.inset)
+    }
+}
+
+private struct RowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration) }
+
+    private struct Row: View {
+        let configuration: ButtonStyleConfiguration
+        @TVControlFocus private var isFocused
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.rowHasChevron) private var hasChevron
+        @Environment(\.rowHeight) private var height
+
+        var body: some View {
+            HStack(spacing: 0) {
+                configuration.label.frame(maxWidth: .infinity, alignment: .leading)
+                if hasChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 23, weight: .semibold))
+                        .opacity(0.35)
+                        .padding(.leading, 60)
+                        .accessibilityHidden(true)
+                }
+            }
+            .foregroundStyle(configuration.role == .destructive ? .red : isFocused ? .black : .white)
+            .opacity(isEnabled ? 1 : 0.4)
+            .frame(minHeight: height - 2 * RowMetrics.verticalInset)
+            .scaleEffect(isFocused ? 1.01 : 1)
+            .background {
+                RoundedRectangle(cornerRadius: RowMetrics.height / 2 + 4, style: .continuous)
+                    .fill(.white)
+                    .shadow(color: .black.opacity(0.4), radius: 20, y: 12)
+                    .padding(.horizontal, -RowMetrics.inset - 4)
+                    .padding(.vertical, -RowMetrics.verticalInset - 4)
+                    .opacity(isFocused ? 1 : 0)
+            }
+            .animation(TVStyle.focusSpring, value: isFocused)
+        }
+    }
+}
+
+private struct SwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View { Switch(configuration: configuration) }
+
+    private struct Switch: View {
+        let configuration: ToggleStyleConfiguration
+        @Environment(\.toggleHeight) private var height
+
+        var body: some View {
+            Button { configuration.isOn.toggle() } label: {
+                LabeledContent { Text(configuration.isOn ? "On" : "Off") } label: { configuration.label }
+            }
+            .environment(\.rowHeight, height)
+            .accessibilityAddTraits(.isToggle)
+        }
+    }
+}
+
+private struct ValueStyle: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 20) {
+            configuration.label
+            Spacer(minLength: 0)
+            configuration.content.opacity(0.6)
+        }
+        .lineLimit(1)
+        .accessibilityElement(children: .combine)
+    }
+}
+#endif

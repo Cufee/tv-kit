@@ -58,7 +58,34 @@ struct WatchView: View {
 }
 ```
 
-On tvOS the player handles remote input. On macOS, supply `\.playerHost` to route keys to the player and `\.tvFocusBridge` to connect your focus system. Run `swift test` on macOS to test both products.
+The player handles remote input on both platforms. Run `swift test` on macOS to test both products.
+
+## Run on a Mac connected to a TV
+
+On macOS the kit draws tvOS's controls at tvOS's sizes, for a Mac that fills a 1920 × 1080 point display and is used with a remote. Open the window from your app delegate instead of a SwiftUI scene:
+
+```swift
+func applicationDidFinishLaunching(_ notification: Notification) {
+    TVAppWindow.open { RootView() }
+}
+```
+
+`TVAppWindow` covers the display, moves focus, and reads presses as keys: arrows, Return for Select, Escape for Back, Space for Play/Pause, and Menu (key code 110) for holding Select. Back at the root quits the app.
+
+SwiftUI's own focus, navigation and presentation modifiers don't work with a remote on macOS. Use these in shared views. On tvOS each one is the system's own.
+
+| Instead of | Use |
+| --- | --- |
+| `.font(.body)` and the other text styles | `.font(.tv(.body))` |
+| `buttonStyle`, `focusSection`, `focused` | `tvButtonStyle`, `tvFocusSection`, `tvFocused` |
+| `defaultFocus(_:_:priority:)` | `tvDefaultFocus(_:_:)` |
+| `onExitCommand`, `onMoveCommand`, `onPlayPauseCommand` | `tvExitCommand`, `tvMoveCommand`, `tvPlayPauseCommand` |
+| `NavigationStack`, `TabView`, `List` | `TVNavigationStack`, `TVTabView`, `TVList` |
+| `fullScreenCover`, `sheet`, `alert`, `confirmationDialog` | `tvCover`, `tvSheet`, `tvAlert`, `tvConfirm` |
+| `contextMenu`, `Menu` | `tvContextMenu`, `TVMenu` |
+| `glassEffect` | `tvGlass(in:)` |
+
+Keep sign-ins in a [TVSecretFile](Sources/TVUIKit/Mac/TVSecretFile.swift) if the app isn't signed for a developer team. The Keychain asks for permission again after each update of such an app, in a dialog a remote can't answer.
 
 ### Headphone removal on tvOS
 

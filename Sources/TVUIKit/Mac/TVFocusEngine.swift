@@ -1,0 +1,539 @@
+#if os(macOS)
+import AppKit
+import os
+import SwiftUI
+
+public enum TVRemoteButton: String, Sendable {
+    case up, down, left, right, select, back, playPause
+    /// A long press on Select sent as one press, as a launcher does with the keyboard's Menu key.
+    case longSelect
+
+    var direction: MoveCommandDirection? {
+        switch self {
+        case .up: .up
+        case .down: .down
+        case .left: .left
+        case .right: .right
+        default: nil
+        }
+    }
+}
+
+public enum TVRemotePhase: Sendable {
+    case down, repeated, up
+}
+
+/// One focusable control on screen. Its view keeps it current; the engine reads it.
+@MainActor
+@Observable
+final class FocusControl {
+    /// Only the control that gains or loses focus redraws.
+    fileprivate(set) var isFocused = false
+    /// Its menu is open and draws the label instead.
+    var isInMenu = false
+
+    @ObservationIgnored var layer = 0
+    @ObservationIgnored var isActive = true
+    @ObservationIgnored var isEnabled = true
+    @ObservationIgnored var section: FocusSection?
+    @ObservationIgnored var activate: (() -> Void)?
+    @ObservationIgnored var actions = ControlActions()
+    @ObservationIgnored var scrollOffset: TVFocusScrollOffset?
+    @ObservationIgnored var setSystemFocus: (Bool) -> Void = { _ in }
+    @ObservationIgnored weak var anchor: NSView?
+    /// The part of a card above its caption.
+    @ObservationIgnored weak var artwork: NSView?
+    /// Draws the label as focused, for the copy beside its open menu: true once the menu shows.
+    @ObservationIgnored var preview: ((Bool) -> AnyView)?
+    /// Where the control is in the window, or will be once scrolling settles. Read by `refreshFrames`.
+    @ObservationIgnored fileprivate(set) var frame: CGRect = .null
+
+    /// In a tab bar or sidebar, where a new page never starts.
+    var isNavigation: Bool { actions.isNavigation || sections.contains { $0.entry != nil } }
+
+    /// Sections this control sits in, innermost first.
+    var sections: [FocusSection] {
+        Array(sequence(first: section, next: { $0?.parent }).prefix { $0 != nil }.compactMap { $0 })
+    }
+}
+
+/// What the modifiers around a control ask of it, handed down through the environment.
+struct ControlActions {
+    var playPause: (() -> Void)?
+    var longPress: (() -> Void)?
+    var menu: (() -> [TVMenuAction])?
+    var menuShowsArtworkOnly = false
+    var move: ((MoveCommandDirection) -> Bool)?
+    var prefersDefaultFocus = false
+    /// A tab bar: a new page never starts there.
+    var isNavigation = false
+    var isSectionEntry = false
+    var focusObservers: [(Bool) -> Void] = []
+}
+
+@MainActor
+final class FocusSection {
+    /// The only direction focus may enter from, for a sidebar.
+    var entry: MoveCommandDirection?
+    weak var anchor: NSView?
+    var parent: FocusSection?
+    weak var lastFocused: FocusControl?
+    fileprivate(set) var frame: CGRect = .null
+}
+
+/// Something that takes Back.
+@MainActor
+final class BackHandler {
+    /// In the order they are asked.
+    enum Kind: Int { case exitCommand, pop, dismiss, tabBar }
+    let kind: Kind
+    var layer = 0
+    var isActive = true
+    var handle: () -> Bool = { false }
+    weak var anchor: NSView?
+    init(kind: Kind) { self.kind = kind }
+}
+
+/// tvOS's focus system for the Mac: one focused control in the whole window, moved by direction across
+/// sections and layers, and scrolled into view. macOS moves arrow focus only inside a group of controls.
+/// Focus is mirrored into SwiftUI's own, so `@FocusState` bindings work in both directions.
+@MainActor
+public final class TVFocusEngine {
+    public static let shared = TVFocusEngine()
+    static let log = Logger(subsystem: "tv-kit", category: "focus")
+
+    /// Told of every press before it is handled, for a remote tester.
+    public var onPress: ((TVRemoteButton, TVRemotePhase) -> Void)?
+    /// False until the first press. Focus placed at launch must not act like a viewer's move.
+    public private(set) var hasUserInput = false
+
+    private var controls: [ObjectIdentifier: FocusControl] = [:]
+    private var backHandlers: [ObjectIdentifier: BackHandler] = [:]
+    private var interceptors: [Interceptor] = []
+    private struct Interceptor {
+        let id: UUID
+        let layer: Int
+        let handle: (TVRemoteButton, TVRemotePhase) -> Bool
+    }
+    /// Who took each button that is down, so its repeats and release go to the same place.
+    private var pressOwners: [TVRemoteButton: UUID] = [:]
+    private var selectPress: (control: FocusControl, hold: Task<Void, Never>)?
+
+    private(set) var focused: FocusControl?
+    /// Controls that had focus, newest last, for returning to the one that opened a page or a cover.
+    private var history: [Weak<FocusControl>] = []
+    private var isReturning = false
+    private var returnTarget: Weak<FocusControl>?
+    /// Focused by its page before it was laid out: takes focus once it can.
+    private weak var unready: FocusControl?
+    /// A page that just opened may still be loading: its default control takes focus when it appears,
+    /// unless the viewer has moved first.
+    private var awaitsDefault = true
+    private var validateScheduled = false
+    private var search: Search?
+    let scroller = FocusScroller()
+
+    private init() {}
+
+    // MARK: Registration
+
+    func register(_ control: FocusControl) {
+        controls[ObjectIdentifier(control)] = control
+        scheduleValidate()
+    }
+
+    func unregister(_ control: FocusControl) {
+        controls[ObjectIdentifier(control)] = nil
+        scheduleValidate()
+    }
+
+    func register(_ handler: BackHandler) { backHandlers[ObjectIdentifier(handler)] = handler }
+    func unregister(_ handler: BackHandler) { backHandlers[ObjectIdentifier(handler)] = nil }
+
+    /// Offers presses to `handle` before focus gets them, while nothing on a higher layer is showing.
+    /// A press it takes (returns true for) stays with it until the button comes up.
+    public func addInterceptor(_ id: UUID, layer: Int, _ handle: @escaping (TVRemoteButton, TVRemotePhase) -> Bool) {
+        removeInterceptor(id)
+        interceptors.append(Interceptor(id: id, layer: layer, handle: handle))
+    }
+
+    public func removeInterceptor(_ id: UUID) { interceptors.removeAll { $0.id == id } }
+
+    // MARK: Presses
+
+    public func press(_ button: TVRemoteButton, _ phase: TVRemotePhase) {
+        hasUserInput = true
+        onPress?(button, phase)
+        if phase == .down {
+            let top = topLayer
+            pressOwners[button] = interceptors.last { $0.layer >= top && $0.handle(button, .down) }?.id
+            if pressOwners[button] != nil { return }
+        } else if let owner = pressOwners[button] {
+            if phase == .up { pressOwners[button] = nil }
+            _ = interceptors.first { $0.id == owner }?.handle(button, phase)
+            return
+        }
+        if focused.map(isCandidate) != true { validate() }
+
+        switch (button, phase) {
+        case (.select, .down):
+            guard let control = focused else { return }
+            selectPress = (control, Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self, !Task.isCancelled, self.longPress(control) else { return }
+                self.selectPress = nil
+            })
+        case (.select, .up):
+            guard let (control, hold) = selectPress else { return }
+            hold.cancel()
+            selectPress = nil
+            if control === focused { control.activate?() }
+        case (.longSelect, .down):
+            guard let control = focused else { return }
+            if !longPress(control) { control.activate?() }
+        case (.playPause, .down):
+            focused?.actions.playPause?()
+        case (.back, .down):
+            back()
+        case (_, .down), (_, .repeated):
+            guard let direction = button.direction else { return }
+            if let move = focused?.actions.move, move(direction) { return }
+            move(direction)
+        default:
+            break
+        }
+    }
+
+    private func longPress(_ control: FocusControl) -> Bool {
+        if let action = control.actions.longPress {
+            action()
+        } else if let actions = control.actions.menu?(), !actions.isEmpty {
+            TVPresenter.shared.openMenu(actions, beside: control)
+        } else {
+            return false
+        }
+        return true
+    }
+
+    private func back() {
+        let top = topLayer
+        let handlers = backHandlers.values.filter { handler in
+            guard handler.isActive, handler.layer == top else { return false }
+            guard handler.kind == .exitCommand, let anchor = handler.anchor else { return true }
+            // Only while focus is inside the view the command is on.
+            return focused?.anchor.map { Self.frame(of: anchor).insetBy(dx: -1, dy: -1).contains(Self.frame(of: $0)) } ?? false
+        }
+        func area(_ handler: BackHandler) -> CGFloat {
+            handler.anchor.map { $0.bounds.width * $0.bounds.height } ?? .infinity
+        }
+        for handler in handlers.sorted(by: { ($0.kind.rawValue, area($0)) < ($1.kind.rawValue, area($1)) }) where handler.handle() {
+            return
+        }
+        if top == 0 { TVAppWindow.leaveApp() }
+    }
+
+    // MARK: Candidates
+
+    private var candidates: [FocusControl] {
+        let live = controls.values.filter(isCandidate)
+        let top = live.map(\.layer).max()
+        return live.filter { $0.layer == top }
+    }
+
+    /// The layer focus is on: the highest one with a control on it.
+    public var topLayer: Int { controls.values.filter(isCandidate).map(\.layer).max() ?? 0 }
+
+    private func isCandidate(_ control: FocusControl) -> Bool {
+        guard control.isActive, control.isEnabled, let anchor = control.anchor else { return false }
+        return anchor.window != nil && anchor.bounds.width > 1 && anchor.bounds.height > 1 && !anchor.isHiddenOrHasHiddenAncestor
+    }
+
+    /// A move is decided from where everything will be once scrolling settles, so quick presses work.
+    private func refreshFrames(_ controls: [FocusControl]) {
+        for control in controls {
+            guard let anchor = control.anchor else { continue }
+            control.frame = settledFrame(of: anchor)
+            for section in control.sections {
+                if let anchor = section.anchor, anchor.window != nil { section.frame = settledFrame(of: anchor) }
+            }
+        }
+    }
+
+    private func settledFrame(of view: NSView) -> CGRect {
+        var frame = Self.frame(of: view)
+        for scroll in Self.scrolls(around: view) {
+            let pending = scroller.pendingOffset(of: scroll)
+            frame = frame.offsetBy(dx: -pending.width, dy: -pending.height)
+        }
+        return frame
+    }
+
+    /// `view`'s frame in the window, y growing downward.
+    static func frame(of view: NSView) -> CGRect {
+        guard let root = view.window?.contentView else { return .null }
+        var rect = view.convert(view.bounds, to: root)
+        if !root.isFlipped { rect.origin.y = root.bounds.height - rect.maxY }
+        return rect
+    }
+
+    /// The scroll views around `view`, innermost first.
+    static func scrolls(around view: NSView) -> [NSScrollView] {
+        Array(sequence(first: view.enclosingScrollView, next: { $0?.enclosingScrollView }).prefix { $0 != nil }.compactMap { $0 })
+    }
+
+    // MARK: Moving
+
+    /// Looking for a control that isn't built yet: lazy stacks build a row only as it scrolls into view.
+    /// One at a time; a repeated arrow joins it and any other move ends it.
+    private final class Search {
+        let direction: MoveCommandDirection
+        let origin: FocusControl
+        let scroll: NSScrollView
+        let start: CGPoint
+        var idle = 0
+        init(_ direction: MoveCommandDirection, _ origin: FocusControl, _ scroll: NSScrollView) {
+            (self.direction, self.origin, self.scroll, start) = (direction, origin, scroll, scroll.contentView.bounds.origin)
+        }
+    }
+
+    private func move(_ direction: MoveCommandDirection) {
+        awaitsDefault = false
+        if let search {
+            if search.direction == direction { return }
+            endSearch(restoring: true)
+        }
+        guard !step(direction), let current = focused, let anchor = current.anchor,
+              let scroll = Self.scrolls(around: anchor).first(where: { scroller.canScroll($0, direction) }) else { return }
+        search = Search(direction, current, scroll)
+        continueSearch()
+    }
+
+    private func continueSearch() {
+        guard let search else { return }
+        guard focused === search.origin, isCandidate(search.origin) else {
+            endSearch(restoring: focused == nil)
+            return
+        }
+        if step(search.direction, inside: search.scroll.documentView) { return }
+        search.idle = scroller.scrollHalfPage(search.scroll, search.direction) ? 0 : search.idle + 1
+        // At the end of the content, wait for rows still laying out before giving up.
+        if search.idle > 4 {
+            endSearch(restoring: true)
+            step(search.direction, leavingScroll: true)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [self] in
+            MainActor.assumeIsolated { if self.search === search { continueSearch() } }
+        }
+    }
+
+    private func endSearch(restoring: Bool) {
+        guard let search else { return }
+        self.search = nil
+        if restoring { scroller.scroll(search.scroll, to: search.start) }
+    }
+
+    /// Moves focus to the best control that way among those built. False when there is none.
+    @discardableResult
+    private func step(_ direction: MoveCommandDirection, inside container: NSView? = nil, leavingScroll: Bool = false) -> Bool {
+        let all = candidates
+        refreshFrames(all)
+        guard let current = focused, all.contains(where: { $0 === current }) else {
+            guard let first = entry(in: all) ?? all.first else { return false }
+            focus(first)
+            return true
+        }
+        let sections = current.sections
+        if sections.contains(where: { $0.entry != nil && $0.entry != direction }),
+           let opposite = sections.compactMap(\.entry).first?.opposite, opposite == direction,
+           let back = history.last(where: { entry in all.contains { $0 === entry.value && !$0.sections.contains { $0.entry != nil } } })?.value {
+            focus(back)
+            return true
+        }
+        var others = all.filter { other in
+            other !== current && other.sections.allSatisfy { section in
+                section.entry == nil || section.entry == direction || sections.contains { $0 === section }
+            }
+        }
+        if let container {
+            others = others.filter { $0.anchor?.isDescendant(of: container) ?? false }
+        }
+        // Up and Down leave a page only once it is scrolled to that end: its unbuilt rows come first.
+        if !leavingScroll, direction == .up || direction == .down, let anchor = current.anchor,
+           let page = Self.scrolls(around: anchor).last(where: { scroller.canScroll($0, direction) }),
+           let content = page.documentView {
+            others = others.filter { $0.anchor?.isDescendant(of: content) ?? false }
+        }
+        // Innermost section outward: a move stays inside its section while it can.
+        var searched: AnyObject = current
+        for level in sections.map(Optional.some) + [nil] {
+            // Each section directly under this level is one target, each loose control another.
+            var groups: [(frame: CGRect, members: [FocusControl], section: FocusSection?)] = []
+            for control in others where level == nil || control.sections.contains(where: { $0 === level }) {
+                let chain = control.sections
+                let child: FocusSection? = if let i = chain.firstIndex(where: { $0 === level }) {
+                    i > 0 ? chain[i - 1] : nil
+                } else {
+                    chain.last
+                }
+                if let child {
+                    if child === searched { continue }
+                    if let i = groups.firstIndex(where: { $0.section === child }) {
+                        groups[i].members.append(control)
+                    } else {
+                        groups.append((child.frame.isNull ? control.frame : child.frame, [control], child))
+                    }
+                } else {
+                    groups.append((control.frame, [control], nil))
+                }
+            }
+            if let i = FocusGeometry.best(from: current.frame, direction, among: groups.map(\.frame)) {
+                focus(member(of: groups[i].members, in: groups[i].section, from: current.frame, direction))
+                return true
+            }
+            if let level { searched = level }
+        }
+        return false
+    }
+
+    /// Where focus lands on entering a section: its named entry, else its last focused control, else the
+    /// one closest to where focus came from.
+    private func member(of members: [FocusControl], in section: FocusSection?, from origin: CGRect,
+                        _ direction: MoveCommandDirection) -> FocusControl {
+        members.first(where: \.actions.isSectionEntry)
+            ?? members.first { $0 === section?.lastFocused }
+            ?? members[FocusGeometry.entry(from: origin, direction, among: members.map(\.frame)) ?? 0]
+    }
+
+    // MARK: Focusing
+
+    func focus(_ control: FocusControl, mirror: Bool = true) {
+        guard control !== focused else { return }
+        let previous = focused
+        if let previous {
+            history.removeAll { $0.value == nil || $0.value === previous }
+            history.append(Weak(previous))
+            if history.count > 32 { history.removeFirst() }
+        }
+        search = nil
+        isReturning = false
+        returnTarget = nil
+        unready = nil
+        focused = control
+        control.isFocused = true
+        previous?.isFocused = false
+        for section in control.sections { section.lastFocused = control }
+        Self.log.info("focus \(String(describing: control.frame), privacy: .public) layer \(control.layer)")
+        // The new control first, so a binding both share goes straight from one value to the other.
+        control.actions.focusObservers.forEach { $0(true) }
+        previous?.actions.focusObservers.forEach { $0(false) }
+        // SwiftUI takes focus from the old control itself. Telling it too left a shared binding at nil.
+        if mirror { control.setSystemFocus(true) }
+        scroller.reveal(control)
+    }
+
+    /// SwiftUI moved its focus, because a view set its `@FocusState`: follow it.
+    func adopt(_ control: FocusControl) {
+        guard control !== focused else { return }
+        guard isCandidate(control), control.layer >= topLayer else {
+            unready = control
+            return
+        }
+        awaitsDefault = false
+        focus(control, mirror: false)
+    }
+
+    /// Focuses the control last focused in `section`, or its entry. False when focus is already there.
+    func focus(section: FocusSection) -> Bool {
+        let members = candidates.filter { $0.sections.contains { $0 === section } }
+        guard !members.isEmpty, !members.contains(where: { $0 === focused }) else { return false }
+        focus(members.first(where: \.actions.isSectionEntry) ?? members.first { $0 === section.lastFocused } ?? members[0])
+        return true
+    }
+
+    /// The control on `layer`'s page that has focus, or had it last: not a tab, a sidebar row or a menu's.
+    func pageFocus(onLayer layer: Int) -> FocusControl? {
+        ([focused] + history.reversed().map(\.value)).lazy.compactMap { $0 }.first { $0.layer == layer && !$0.isNavigation }
+    }
+
+    /// A page is closing: focus goes back to the control that opened it.
+    func willReturn(to opener: FocusControl?) {
+        isReturning = true
+        returnTarget = Weak(opener)
+    }
+
+    /// After controls come, go or change: when the focused one can't have focus any more, find another.
+    func scheduleValidate() {
+        guard !validateScheduled else { return }
+        validateScheduled = true
+        DispatchQueue.main.async { [self] in
+            MainActor.assumeIsolated {
+                validateScheduled = false
+                validate()
+            }
+        }
+    }
+
+    private func validate() {
+        let all = candidates
+        if let control = unready, all.contains(where: { $0 === control }) {
+            awaitsDefault = false
+            focus(control, mirror: false)
+            return
+        }
+        if let focused, all.contains(where: { $0 === focused }) {
+            if awaitsDefault, !focused.actions.prefersDefaultFocus, let first = all.first(where: \.actions.prefersDefaultFocus) {
+                refreshFrames(all)
+                focus(first)
+            }
+            return
+        }
+        guard let layer = all.first?.layer else {
+            loseFocus()
+            return
+        }
+        refreshFrames(all)
+        // Leaving a layer returns to what had focus under it, as Back from a page does.
+        if isReturning || layer < focused?.layer ?? 0,
+           let back = (history + [returnTarget].compactMap { $0 }).last(where: { entry in all.contains { $0 === entry.value } })?.value {
+            focus(back)
+            return
+        }
+        // Gone from a page that is still showing: the nearest control. Anything else is a new page.
+        if let focused, controls[ObjectIdentifier(focused)] == nil, focused.layer == layer, !awaitsDefault,
+           case let page = all.filter({ $0.isNavigation == focused.isNavigation }),
+           let i = FocusGeometry.entry(from: focused.frame, .down, among: page.map(\.frame)) {
+            focus(page[i])
+            return
+        }
+        awaitsDefault = true
+        if let first = entry(in: all) { focus(first) } else { loseFocus() }
+    }
+
+    /// Where a new page starts: its default control, else the first one that isn't in a tab bar.
+    private func entry(in all: [FocusControl]) -> FocusControl? {
+        all.first(where: \.actions.prefersDefaultFocus)
+            ?? all.filter { !$0.isNavigation }
+                .min { ($0.frame.minY.rounded(), $0.frame.minX) < ($1.frame.minY.rounded(), $1.frame.minX) }
+    }
+
+    private func loseFocus() {
+        guard let previous = focused else { return }
+        history.append(Weak(previous))
+        focused = nil
+        previous.isFocused = false
+        previous.actions.focusObservers.forEach { $0(false) }
+    }
+}
+
+private extension MoveCommandDirection {
+    var opposite: MoveCommandDirection {
+        switch self {
+        case .up: .down
+        case .down: .up
+        case .left: .right
+        default: .left
+        }
+    }
+}
+#endif

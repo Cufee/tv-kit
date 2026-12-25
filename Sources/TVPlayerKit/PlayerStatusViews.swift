@@ -135,7 +135,7 @@ struct BufferingPill: View {
         .padding(.leading, 24)
         .padding(.trailing, 32)
         .frame(height: 70)
-        .glassEffect(.regular, in: Capsule())
+        .tvGlass(in: Capsule())
         .animation(.easeInOut(duration: 0.25), value: status)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("player.buffering")
@@ -212,9 +212,9 @@ struct ErrorOverlay: View {
                 .padding(.top, 22)
             }
             .padding(56)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 36, style: .continuous))
+            .tvGlass(in: RoundedRectangle(cornerRadius: 36, style: .continuous))
         }
-        .defaultFocus($focus, .retry, priority: .userInitiated)
+        .tvDefaultFocus($focus, .retry)
         .onAppear { focus = .retry }
     }
 }
@@ -246,30 +246,17 @@ struct UpNextCard: View {
                     .padding(.bottom, 16)
 
                 HStack(spacing: 18) {
-                    #if os(macOS)
-                    // A pointer clicks the card's actions; on tvOS the remote's Select and Back do.
-                    Button(action: model.playNextNow) { playPill }
-                        .buttonStyle(.plain)
-                    Button("Cancel", action: model.dismissUpNext)
-                        .buttonStyle(.plain)
-                        .font(.system(size: 23, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 22)
-                        .frame(height: 58)
-                        .glassEffect(.regular.interactive(), in: Capsule())
-                    #else
                     playPill
 
                     Text(model.stillWatchingAsked ? "Back to stop" : upNext.backHint)
                         .font(.system(size: 23, weight: .medium))
                         .foregroundStyle(.white.opacity(0.6))
-                    #endif
                 }
             }
         }
         .padding(22)
         .padding(.trailing, 8)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .tvGlass(in: RoundedRectangle(cornerRadius: 30, style: .continuous))
     }
 
     private var playPill: some View {
@@ -279,7 +266,6 @@ struct UpNextCard: View {
             .padding(.horizontal, 26)
             .frame(height: 58)
             .background(Capsule().fill(.white))
-            .contentShape(Capsule())
     }
 
     private var playLabel: String {

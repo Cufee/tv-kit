@@ -1,33 +1,7 @@
 import SwiftUI
 import TVUIKit
 
-/// What an app's own player host needs to show the player (the Mac, where each app has its own
-/// remote handling). tvOS uses the package's `PlayerHostView` unless an app sets `\.playerHost`.
-public struct PlayerHostConfiguration {
-    public let engine: any PlayerEngine
-    public let focusDomain: PlayerFocusDomain
-    /// Whether the host owns arrows and Select right now. Read at press time.
-    public let hostOwnsDirectionalPresses: @MainActor () -> Bool
-    public let onCommand: @MainActor (RemoteCommand) -> Void
-    public let onActivity: @MainActor () -> Void
-    public let overlay: AnyView
-}
-
-/// An app's own player host, for the Mac.
-public struct PlayerHostProvider: Equatable, Sendable {
-    let id: String
-    let make: @MainActor (PlayerHostConfiguration) -> AnyView
-
-    public init(id: String, make: @escaping @MainActor (PlayerHostConfiguration) -> AnyView) {
-        self.id = id
-        self.make = make
-    }
-
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
-}
-
 extension EnvironmentValues {
-    @Entry public var playerHost: PlayerHostProvider? = nil
     /// What the app's panels and overlay need from its environment (its observable state, its own keys)
     /// on tvOS, where the controls live in a separate hosting controller. The kit forwards only its own
     /// keys there by itself.
@@ -52,7 +26,6 @@ public struct PlayerScreen<Panel: View, Overlay: View>: View {
     let appOverlay: (PlayerUIModel) -> Overlay
 
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.playerHost) private var customHost
     @State private var model: PlayerUIModel?
 
     public init(
@@ -91,36 +64,30 @@ public struct PlayerScreen<Panel: View, Overlay: View>: View {
     @ViewBuilder
     private func host(_ model: PlayerUIModel) -> some View {
         let overlay = PlayerOverlay(model: model, panel: panel, appOverlay: appOverlay)
-        if let customHost {
-            customHost.make(PlayerHostConfiguration(
-                engine: session.engine,
-                focusDomain: model.focusDomain,
-                hostOwnsDirectionalPresses: { model.focusDomain == .host },
-                onCommand: { model.handle($0) },
-                onActivity: { model.noteActivity() },
-                overlay: AnyView(overlay)
-            ))
-        } else {
-            #if os(tvOS)
-            PlayerHostView(
-                engine: session.engine,
-                focusDomain: model.focusDomain,
-                displayCriteria: session.engine.preferredDisplayCriteria,
-                holdsDisplayMode: session.holdsDisplayMode && !(session.releasesDisplayModeOnError && model.mode == .error),
-                hostOwnsDirectionalPresses: { model.focusDomain == .host },
-                timelineOwnsArrows: { model.timelineHasFocus && model.focusDomain == .overlay && model.activePanel == nil },
-                onTimelineStep: { model.scrubberMoved(forward: $0) },
-                onCommand: { model.handle($0) },
-                onActivity: { model.noteActivity() },
-                overlay: overlay
-            )
-            #else
-            ZStack {
-                PlayerSurface(engine: session.engine)
-                overlay
-            }
-            #endif
-        }
+        #if os(tvOS)
+        PlayerHostView(
+            engine: session.engine,
+            focusDomain: model.focusDomain,
+            displayCriteria: session.engine.preferredDisplayCriteria,
+            holdsDisplayMode: session.holdsDisplayMode && !(session.releasesDisplayModeOnError && model.mode == .error),
+            hostOwnsDirectionalPresses: { model.focusDomain == .host },
+            timelineOwnsArrows: { model.timelineHasFocus && model.focusDomain == .overlay && model.activePanel == nil },
+            onTimelineStep: { model.scrubberMoved(forward: $0) },
+            onCommand: { model.handle($0) },
+            onActivity: { model.noteActivity() },
+            overlay: overlay
+        )
+        #else
+        PlayerHostView(
+            engine: session.engine,
+            hostOwnsDirectionalPresses: { model.focusDomain == .host },
+            timelineOwnsArrows: { model.timelineHasFocus && model.focusDomain == .overlay && model.activePanel == nil },
+            onTimelineStep: { model.scrubberMoved(forward: $0) },
+            onCommand: { model.handle($0) },
+            onActivity: { model.noteActivity() },
+            overlay: overlay
+        )
+        #endif
     }
 }
 
@@ -222,27 +189,3 @@ private struct PlayerEvents: ViewModifier {
             }
     }
 }
-
-#if os(macOS)
-/// The engine's video surface, for a Mac without an app-supplied host.
-public struct PlayerSurface: NSViewRepresentable {
-    let engine: any PlayerEngine
-
-    public init(engine: any PlayerEngine) {
-        self.engine = engine
-    }
-
-    public func makeNSView(context: Context) -> NSView {
-        let container = NSView()
-        container.wantsLayer = true
-        container.layer?.backgroundColor = NSColor.black.cgColor
-        let surface = engine.makeVideoSurface()
-        surface.frame = container.bounds
-        surface.autoresizingMask = [.width, .height]
-        container.addSubview(surface)
-        return container
-    }
-
-    public func updateNSView(_ view: NSView, context: Context) {}
-}
-#endif

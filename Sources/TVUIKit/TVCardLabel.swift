@@ -11,7 +11,9 @@ public struct TVCardLabel<Artwork: View, Caption: View>: View {
     private let spacing: CGFloat
     private let artwork: Artwork
     private let caption: Caption
-    @TVControlFocus private var focused
+    #if os(macOS)
+    @Environment(\.cardInMenu) private var cardInMenu
+    #endif
 
     public init(
         size: CGSize, cornerRadius: CGFloat, captionHeight: CGFloat? = nil,
@@ -39,20 +41,71 @@ public struct TVCardLabel<Artwork: View, Caption: View>: View {
                 #if os(tvOS)
                 .hoverEffect(.highlight)
                 #else
-                // tvOS's highlight drawn by hand: the artwork grows, outlined, above its neighbours. No shadow,
-                // which would darken the caption under it.
-                .overlay {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(Color.white.opacity(focused ? 0.9 : 0), lineWidth: 3)
-                }
-                .scaleEffect(focused ? 1.1 : 1)
-                .zIndex(focused ? 1 : 0)
-                .animation(TVStyle.focusSpring, value: focused)
+                .modifier(CardLift(size: size, cornerRadius: cornerRadius))
                 #endif
 
             caption
                 .frame(width: captionWidth, height: captionHeight,
                        alignment: Alignment(horizontal: alignment, vertical: .top))
+                #if os(macOS)
+                // Above the focused artwork's shadow.
+                .zIndex(1)
+                .opacity(cardInMenu == .artwork ? 0 : 1)
+                #endif
         }
     }
 }
+
+#if os(macOS)
+/// tvOS's highlight: the artwork grows over its neighbours above a soft shadow, lit from the top and
+/// along its rim.
+private struct CardLift: ViewModifier {
+    let size: CGSize
+    let cornerRadius: CGFloat
+    @TVControlFocus private var isFocused
+    @Environment(\.focusControl) private var control
+    @Environment(\.cardInMenu) private var cardInMenu
+
+    private static let sheen = LinearGradient(stops: [
+        .init(color: .white.opacity(0.1), location: 0), .init(color: .white.opacity(0.05), location: 0.18),
+        .init(color: .white.opacity(0.02), location: 0.33), .init(color: .clear, location: 0.55),
+    ], startPoint: .top, endPoint: .bottom)
+
+    private static let rim = LinearGradient(stops: [
+        .init(color: .white.opacity(0.6), location: 0), .init(color: .white.opacity(0.3), location: 0.1),
+    ], startPoint: .top, endPoint: .bottom)
+
+    private var lift: CGFloat {
+        switch cardInMenu {
+        case .whole: 1.04
+        case .artwork: 1
+        case nil: isFocused ? TVStyle.cardLift(size) : 1
+        }
+    }
+
+    func body(content: Content) -> some View {
+        // The system rounds a highlighted image at least this much.
+        let radius = max(cornerRadius, 20)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .overlay {
+                ZStack {
+                    Self.sheen
+                    shape.strokeBorder(.white.opacity(0.25), lineWidth: 4).blur(radius: 5)
+                }
+                .opacity(isFocused ? 1 : 0)
+            }
+            .clipShape(shape)
+            .overlay {
+                ZStack {
+                    shape.strokeBorder(.white.opacity(0.12), lineWidth: 1).opacity(isFocused ? 0 : 1)
+                    shape.strokeBorder(Self.rim, lineWidth: 1.5).opacity(isFocused ? 1 : 0)
+                }
+            }
+            .background(shape.fill(.black).shadow(color: .black.opacity(0.54), radius: 24, y: 22).opacity(isFocused ? 1 : 0))
+            .background(ViewAnchor { control?.artwork = $0 })
+            .scaleEffect(lift)
+            .animation(TVStyle.focusSpring, value: isFocused)
+    }
+}
+#endif

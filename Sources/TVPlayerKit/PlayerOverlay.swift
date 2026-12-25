@@ -195,7 +195,7 @@ struct PlayerChip: View {
         .foregroundStyle(.white)
         .padding(.horizontal, 34)
         .padding(.vertical, 18)
-        .glassEffect(.regular, in: Capsule())
+        .tvGlass(in: Capsule())
     }
 }
 

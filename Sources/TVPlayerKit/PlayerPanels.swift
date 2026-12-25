@@ -20,13 +20,13 @@ struct OptionsPanel: View {
         }
         .padding(36)
         .frame(maxWidth: initialColumn == .speed ? 520 : .infinity, alignment: .leading)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 34, style: .continuous))
+        .tvGlass(in: RoundedRectangle(cornerRadius: 34, style: .continuous))
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.horizontal, TVStyle.edge)
         .padding(.bottom, 58)
         .onAppear { focus = initialFocusID }
         .onChange(of: qualityFocus) { _, id in lastQualityFocus = id }
-        .defaultFocus($focus, qualityFocus ?? initialFocusID, priority: .userInitiated)
+        .tvDefaultFocus($focus, qualityFocus ?? initialFocusID)
     }
 
     // A quality update can briefly leave focus empty. Keep the row as the default only
@@ -256,7 +256,7 @@ public struct PlayerEpisodesRow<Item: Identifiable, Card: View>: View where Item
         }
         .padding(.bottom, 36)
         .tvFocusSection()
-        .defaultFocus($focus, currentID, priority: .userInitiated)
+        .tvDefaultFocus($focus, currentID)
         .onAppear {
             // Bring the playing episode to the leading edge first; its card only exists once the lazy row
             // has scrolled there, so focus follows a beat later.
