@@ -69,13 +69,13 @@ enum FocusGeometry {
     /// Where a scroll view rests on one axis so that `item` shows with `margin` around it, as tvOS does:
     /// unmoved when it already shows that way, all the way to the end when it shows there too, else just far
     /// enough. An item too long for the margin is centred, or shows from its start. The first and last things
-    /// to focus bring whatever is above or below them into view.
+    /// to focus bring whatever is above or below them into view. `inset` is what covers the page's start.
     static func offset(showing item: ClosedRange<CGFloat>, margin: CGFloat, from offset: CGFloat,
-                       viewport: CGFloat, content: ClosedRange<CGFloat>,
+                       viewport: CGFloat, content: ClosedRange<CGFloat>, inset: CGFloat = 0,
                        isFirst: Bool = false, isLast: Bool = false) -> CGFloat {
         let first = content.lowerBound, last = max(first, content.upperBound - viewport)
         if isFirst, item.upperBound <= first + viewport { return first }
-        if isLast, item.lowerBound >= last { return last }
+        if isLast, item.lowerBound >= last + inset { return last }
         let room = viewport - (item.upperBound - item.lowerBound)
         guard room > 0 else { return min(max(item.lowerBound, first), last) }
         let margin = min(margin, room / 2)
@@ -84,7 +84,7 @@ enum FocusGeometry {
             return min(max(rest, first), last)
         }
         if item.upperBound + margin > offset + viewport {
-            let rest = item.lowerBound >= last ? last : item.upperBound + margin - viewport
+            let rest = item.lowerBound >= last + inset ? last : item.upperBound + margin - viewport
             return min(max(rest, first), last)
         }
         return offset

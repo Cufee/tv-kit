@@ -234,13 +234,22 @@ private struct SearchField: ViewModifier {
     let prompt: String
     let suggestions: [String]
     @State private var layout = KeyLayout.lower
+    @State private var height: CGFloat = 256
+    @State private var scrolled: CGFloat = 0
     @FocusState private var firstKeyHasFocus: Bool
 
     func body(content: Content) -> some View {
-        VStack(spacing: 0) {
-            // Laid out from the screen's edges, wherever it is applied.
-            field.ignoresSafeArea(edges: .horizontal)
+        ZStack(alignment: .top) {
             content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .safeAreaPadding(.top, height)
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { scrolled = $1 }
+            // Laid out from the screen's edges, wherever it is applied, and scrolls away with the results.
+            field
+                .transformEnvironment(\.controlActions) { $0.isPageHeader = true }
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+                .ignoresSafeArea(edges: .horizontal)
+                .offset(y: -scrolled)
         }
         .tvPlayPauseCommand { layout = layout.next }
         .modifier(TypedText(text: $text))
@@ -373,7 +382,7 @@ private struct KeyRow: View {
                 .padding(.leading, showsLayoutKey ? 0 : -14.5)
             ForEach(keys, id: \.self) { key in
                 if key == keys.first {
-                    CharacterKey(key: key, width: pitch) { text.append(key) }.tvFocused(firstKey).tvDefaultFocus().tvSectionEntry(showsLayoutKey)
+                    CharacterKey(key: key, width: pitch) { text.append(key) }.tvFocused(firstKey).tvDefaultFocus()
                 } else {
                     CharacterKey(key: key, width: pitch) { text.append(key) }
                 }

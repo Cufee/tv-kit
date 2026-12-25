@@ -130,7 +130,7 @@ final class FocusScroller: NSObject {
             } else {
                 let others = TVFocusEngine.shared.frames(in: scroll)
                 to.y = FocusGeometry.offset(showing: item.minY...item.maxY, margin: 180, from: to.y, viewport: clip.bounds.height,
-                                            content: range.minY...(range.maxY + clip.bounds.height),
+                                            content: range.minY...(range.maxY + clip.bounds.height), inset: clip.contentInsets.top,
                                             isFirst: !others.contains { $0.maxY <= item.minY },
                                             isLast: !others.contains { $0.minY >= item.maxY })
             }
@@ -138,14 +138,17 @@ final class FocusScroller: NSObject {
         }
         // The page's own scroll view decides whether the tab bar shows.
         guard control.layer == 0 else { return }
-        if control.isNavigation {
+        if control.actions.isPageHeader {
+            scrollPageToTop()
+            isPageScrolled = false
+        } else if control.isNavigation {
             isPageScrolled = false
         } else {
             // tvOS follows only a scroll view that fills the top of the screen, not a list beside or under
             // something else.
             page = TVFocusEngine.scrolls(around: anchor).last {
                 let frame = TVFocusEngine.frame(of: $0)
-                return range(of: $0).height > 0 && frame.minY < 1 && frame.width > 0.9 * ($0.window?.frame.width ?? 0)
+                return range(of: $0).height > 0 && frame.minY < 2 && frame.width > 0.9 * ($0.window?.frame.width ?? 0)
             }
             isPageScrolled = page.map { target(of: $0).y > range(of: $0).minY + 1 } ?? false
         }

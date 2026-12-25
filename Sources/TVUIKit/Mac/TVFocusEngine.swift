@@ -68,6 +68,8 @@ struct ControlActions {
     var prefersDefaultFocus = false
     /// A tab bar: a new page never starts there.
     var isNavigation = false
+    /// Over the top of the page and scrolling away with it, as the search keyboard is.
+    var isPageHeader = false
     var isSectionEntry = false
     var focusObservers: [(Bool) -> Void] = []
 }
@@ -482,8 +484,8 @@ public final class TVFocusEngine {
                     awaitsDefault = false
                     focus(control, mirror: false)
                 } else {
-                    control.setSystemFocus(false)
                     validate()
+                    if let focused { focused.setSystemFocus(true) } else { control.setSystemFocus(false) }
                 }
             }
         }
