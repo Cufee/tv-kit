@@ -21,8 +21,16 @@ extension EnvironmentValues {
     @Entry var defaultFocusValue: AnyHashable? = nil
 }
 
-/// How much of a card its open menu shows.
-enum CardInMenu { case whole, artwork }
+/// How a card shows beside its open menu.
+struct CardInMenu: Equatable {
+    static let scale: CGFloat = 1.12
+    /// The artwork keeps this much of its own lift when the whole card grows.
+    static let artworkLift: CGFloat = 1.04
+
+    let artworkOnly: Bool
+    /// From where it rests, to stay inside the safe area.
+    let offset: CGSize
+}
 
 /// Puts `label` in the focus engine. `action` runs on Select.
 struct TVControl<Label: View>: View {
@@ -41,21 +49,17 @@ struct TVControl<Label: View>: View {
     var body: some View {
         let _ = update()
         label
-            .environment(\.controlIsFocused, control.isFocused)
+            .environment(\.controlIsFocused, control.isFocused || control.inMenu != nil)
+            .environment(\.cardInMenu, control.inMenu)
             .environment(\.focusControl, control)
             .environment(\.controlActions, ControlActions())
-            .opacity(control.isInMenu ? 0 : 1)
+            .scaleEffect(wholeCard == nil ? 1 : CardInMenu.scale)
+            .offset(wholeCard?.offset ?? .zero)
+            .zIndex(control.inMenu == nil ? 0 : 1)
             .focusable()
             .focusEffectDisabled()
             .focused($hasSystemFocus)
-            .background(ViewAnchor { view, environment in
-                control.anchor = view
-                control.preview = { isInMenu in
-                    let card: CardInMenu? = isInMenu ? control.actions.menuShowsArtworkOnly ? .artwork : .whole : nil
-                    return AnyView(label.environment(\.cardInMenu, card).environment(\.controlIsFocused, true)
-                        .environment(\.self, environment))
-                }
-            })
+            .background(ViewAnchor { control.anchor = $0 })
             .onAppear {
                 let focus = $hasSystemFocus
                 control.setSystemFocus = { focus.wrappedValue = $0 }
@@ -66,6 +70,8 @@ struct TVControl<Label: View>: View {
                 if focused { TVFocusEngine.shared.adopt(control) }
             }
     }
+
+    private var wholeCard: CardInMenu? { control.inMenu.flatMap { $0.artworkOnly ? nil : $0 } }
 
     private func update() {
         if control.layer != layer || control.isActive != isActive || control.isEnabled != isEnabled
@@ -84,10 +90,7 @@ struct TVControl<Label: View>: View {
 
 /// Gives the engine the AppKit view behind a SwiftUI one, for its place in the window and its scroll views.
 struct ViewAnchor: NSViewRepresentable {
-    let attach: (NSView, EnvironmentValues) -> Void
-
-    init(_ attach: @escaping (NSView) -> Void) { self.attach = { view, _ in attach(view) } }
-    init(_ attach: @escaping (NSView, EnvironmentValues) -> Void) { self.attach = attach }
+    let attach: (NSView) -> Void
 
     final class AnchorView: NSView {
         override func viewDidMoveToWindow() { if window != nil { TVFocusEngine.shared.scheduleValidate() } }
@@ -102,11 +105,11 @@ struct ViewAnchor: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let view = AnchorView()
-        attach(view, context.environment)
+        attach(view)
         return view
     }
 
-    func updateNSView(_ view: NSView, context: Context) { attach(view, context.environment) }
+    func updateNSView(_ view: NSView, context: Context) { attach(view) }
 }
 
 struct FocusSectionModifier: ViewModifier {

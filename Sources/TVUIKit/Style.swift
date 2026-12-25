@@ -112,12 +112,14 @@ public struct TVArtworkProvider: Equatable, Sendable {
 }
 
 public extension View {
-    /// tvOS's Liquid Glass. The Mac's lets far more of the page through, so there it is darkened to match.
-    func tvGlass(in shape: some Shape) -> some View {
+    /// tvOS's Liquid Glass, or none while `isShown` is false. The Mac's lets more of the page through, so
+    /// there the page behind it is darkened first. A dark tint would only make it lighter.
+    func tvGlass(in shape: some Shape, isShown: Bool = true) -> some View {
+        let glass = glassEffect(isShown ? .regular : .identity, in: shape)
         #if os(tvOS)
-        glassEffect(.regular, in: shape)
+        return glass
         #else
-        glassEffect(.regular.tint(.black.opacity(0.4)), in: shape)
+        return glass.background(shape.fill(.black.opacity(isShown ? 0.65 : 0)))
         #endif
     }
 }
@@ -197,7 +199,7 @@ public struct TVPillButtonStyle: ButtonStyle {
                         Capsule().fill(isPrimary ? Color.white.opacity(0.16) : Color.clear)
                     }
                 }
-                .glassEffect(isFocused ? .identity : .regular, in: Capsule())
+                .tvGlass(in: Capsule(), isShown: !isFocused)
                 .scaleEffect(configuration.isPressed ? 0.97 : (isFocused ? TVStyle.capsuleLift : 1))
                 .shadow(color: .black.opacity(isFocused ? 0.4 : 0), radius: 20, y: 12)
                 .opacity(isEnabled ? 1 : 0.4)

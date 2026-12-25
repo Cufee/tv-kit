@@ -274,7 +274,7 @@ struct TransportButtonStyle: ButtonStyle {
                 .foregroundStyle(isFocused ? Color.black : Color.white)
                 .frame(width: 60, height: 60)
                 .background(Circle().fill(isFocused ? Color.white : Color.clear))
-                .glassEffect(isFocused ? .identity : .regular, in: Circle())
+                .tvGlass(in: Circle(), isShown: !isFocused)
                 .scaleEffect(configuration.isPressed ? 0.94 : (isFocused ? 1.12 : 1))
                 .shadow(color: .black.opacity(isFocused ? 0.4 : 0), radius: 16, y: 8)
                 .animation(TVStyle.focusSpring, value: isFocused)

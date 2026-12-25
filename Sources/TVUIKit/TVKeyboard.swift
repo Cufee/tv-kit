@@ -308,7 +308,7 @@ private struct SuggestionStyle: ButtonStyle {
                 .padding(.horizontal, 23)
                 .frame(height: 66)
                 .background(Capsule().fill(.white.opacity(isFocused ? 1 : 0)))
-                .glassEffect(isFocused ? .identity : .regular, in: Capsule())
+                .tvGlass(in: Capsule(), isShown: !isFocused)
                 .scaleEffect(isFocused ? TVStyle.capsuleLift : 1)
                 .shadow(color: .black.opacity(isFocused ? 0.4 : 0), radius: 20, y: 12)
                 .animation(TVStyle.focusSpring, value: isFocused)

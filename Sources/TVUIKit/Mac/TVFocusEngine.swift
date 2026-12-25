@@ -29,8 +29,8 @@ public enum TVRemotePhase: Sendable {
 final class FocusControl {
     /// Only the control that gains or loses focus redraws.
     fileprivate(set) var isFocused = false
-    /// Its menu is open and draws the label instead.
-    var isInMenu = false
+    /// Set while its menu is open.
+    var inMenu: CardInMenu?
 
     @ObservationIgnored var layer = 0
     @ObservationIgnored var isActive = true
@@ -43,8 +43,7 @@ final class FocusControl {
     @ObservationIgnored weak var anchor: NSView?
     /// The part of a card above its caption.
     @ObservationIgnored weak var artwork: NSView?
-    /// Draws the label as focused, for the copy beside its open menu: true once the menu shows.
-    @ObservationIgnored var preview: ((Bool) -> AnyView)?
+    @ObservationIgnored var artworkRadius: CGFloat = 0
     /// Where the control is in the window, or will be once scrolling settles. Read by `refreshFrames`.
     @ObservationIgnored fileprivate(set) var frame: CGRect = .null
 
@@ -291,6 +290,7 @@ public final class TVFocusEngine {
         let scroll: NSScrollView
         let start: CGPoint
         var idle = 0
+        var last: CGPoint?
         init(_ direction: MoveCommandDirection, _ origin: FocusControl, _ scroll: NSScrollView) {
             (self.direction, self.origin, self.scroll, start) = (direction, origin, scroll, scroll.contentView.bounds.origin)
         }
@@ -315,8 +315,12 @@ public final class TVFocusEngine {
             return
         }
         if step(search.direction, inside: search.scroll.documentView) { return }
-        search.idle = scroller.scrollHalfPage(search.scroll, search.direction) ? 0 : search.idle + 1
-        // At the end of the content, wait for rows still laying out before giving up.
+        _ = scroller.scrollHalfPage(search.scroll, search.direction)
+        let now = search.scroll.contentView.bounds.origin
+        search.idle = now == search.last ? search.idle + 1 : 0
+        search.last = now
+        // At the end of the content, wait for rows still laying out before giving up. Nothing scrolls while
+        // the window is hidden.
         if search.idle > 4 {
             endSearch(restoring: true)
             step(search.direction, leavingScroll: true)
@@ -495,7 +499,7 @@ public final class TVFocusEngine {
         refreshFrames(all)
         // Leaving a layer returns to what had focus under it, as Back from a page does.
         if isReturning || layer < focused?.layer ?? 0,
-           let back = (history + [returnTarget].compactMap { $0 }).last(where: { entry in all.contains { $0 === entry.value } })?.value {
+           let back = (history + [returnTarget].compactMap { $0 }).last(where: { entry in all.contains { $0 === entry.value && !(isReturning && $0.isNavigation) } })?.value {
             focus(back)
             return
         }

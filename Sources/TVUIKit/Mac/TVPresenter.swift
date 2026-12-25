@@ -8,12 +8,19 @@ import SwiftUI
 @Observable
 final class TVPresenter {
     static let shared = TVPresenter()
+    /// Above every cover.
+    static let menuLayer = 1000
 
-    struct Presentation: Identifiable {
+    /// Observed on its own: updating the content while drawing the page must not draw the page again.
+    @MainActor
+    @Observable
+    final class Presentation: Identifiable {
         let id: UUID
-        var layer: Int
-        var content: AnyView
-        var dismiss: () -> Void
+        var layer = 0
+        var content = AnyView(EmptyView())
+        @ObservationIgnored var dismiss: () -> Void = {}
+
+        init(id: UUID) { self.id = id }
     }
 
     fileprivate(set) var presentations: [Presentation] = []
@@ -22,19 +29,24 @@ final class TVPresenter {
     struct OpenMenu: Identifiable {
         let id = UUID()
         let actions: [TVMenuAction]
-        /// The button, or the resting card or its artwork, it opens at.
+        /// The button, or the card grown beside its menu.
         let source: CGRect
-        var cardSize = CGSize.zero
-        /// The card the menu belongs to, drawn over the dimmed page; nil for a pull-down.
-        let card: FocusControl?
+        /// The card the menu belongs to, which stays lit; nil for a pull-down.
+        var card: FocusControl?
+        /// The card's artwork and its caption, resting and grown.
+        var artwork = Growth()
+        var caption: Growth?
+
+        struct Growth { var from = CGRect.zero, to = CGRect.zero }
     }
 
-    func show(_ presentation: Presentation) {
-        if let i = presentations.firstIndex(where: { $0.id == presentation.id }) {
-            presentations[i] = presentation
-        } else {
-            withAnimation(.easeInOut(duration: 0.3)) { presentations.append(presentation) }
-        }
+    func show(_ id: UUID, layer: Int, content: AnyView, dismiss: @escaping () -> Void) {
+        let shown = presentations.first { $0.id == id }
+        let presentation = shown ?? Presentation(id: id)
+        if presentation.layer != layer { presentation.layer = layer }
+        presentation.content = content
+        presentation.dismiss = dismiss
+        if shown == nil { withAnimation(.easeInOut(duration: 0.3)) { presentations.append(presentation) } }
     }
 
     func hide(_ id: UUID) {
@@ -45,21 +57,49 @@ final class TVPresenter {
     func openMenu(_ actions: [TVMenuAction], under control: FocusControl?) {
         guard let anchor = control?.anchor, !actions.isEmpty else { return }
         withAnimation(.easeOut(duration: 0.2)) {
-            menu = OpenMenu(actions: actions, source: TVFocusEngine.frame(of: anchor), card: nil)
+            menu = OpenMenu(actions: actions, source: TVFocusEngine.frame(of: anchor))
         }
     }
 
     func openMenu(_ actions: [TVMenuAction], beside control: FocusControl) {
-        guard let anchor = control.anchor else { return }
-        withAnimation(.easeOut(duration: 0.2)) {
-            let shown = control.actions.menuShowsArtworkOnly ? control.artwork ?? anchor : anchor
-            menu = OpenMenu(actions: actions, source: TVFocusEngine.frame(of: shown), cardSize: anchor.bounds.size, card: control)
+        guard let anchor = control.anchor, let screen = anchor.window?.contentView?.bounds.size else { return }
+        let label = TVFocusEngine.frame(of: anchor)
+        // The artwork's own lift is in its frame, but not in its bounds.
+        let art = control.artwork.map { artwork in
+            let lifted = TVFocusEngine.frame(of: artwork), size = artwork.bounds.size
+            return CGRect(x: lifted.midX - size.width / 2, y: lifted.midY - size.height / 2, width: size.width, height: size.height)
+        } ?? label
+        let artworkOnly = control.actions.menuShowsArtworkOnly
+        let rest = artworkOnly ? art : label
+        let size = CGSize(width: rest.width * CardInMenu.scale, height: rest.height * CardInMenu.scale)
+        let safe = TVStyle.safeArea
+        let grown = CGRect(
+            x: min(max(rest.midX - size.width / 2, safe.leading), screen.width - safe.trailing - size.width),
+            y: min(max(rest.midY - size.height / 2, safe.top), max(safe.top, screen.height - safe.bottom - size.height)),
+            width: size.width, height: size.height)
+        /// Where part of the resting card goes as the whole grows.
+        func grow(_ part: CGRect) -> CGRect {
+            CGRect(x: grown.minX + (part.minX - rest.minX) * CardInMenu.scale, y: grown.minY + (part.minY - rest.minY) * CardInMenu.scale,
+                   width: part.width * CardInMenu.scale, height: part.height * CardInMenu.scale)
         }
-        control.isInMenu = true
+        func lift(_ frame: CGRect, by scale: CGFloat) -> CGRect {
+            frame.insetBy(dx: frame.width * (1 - scale) / 2, dy: frame.height * (1 - scale) / 2)
+        }
+        let caption = CGRect(x: label.minX, y: art.maxY, width: label.width, height: label.maxY - art.maxY)
+        withAnimation(.easeOut(duration: 0.2)) {
+            menu = OpenMenu(
+                actions: actions, source: grown, card: control,
+                artwork: .init(from: lift(art, by: TVStyle.cardLift(art.size)), to: lift(grow(art), by: artworkOnly ? 1 : CardInMenu.artworkLift)),
+                caption: artworkOnly ? nil : .init(from: caption, to: grow(caption)))
+        }
+        withAnimation(TVStyle.focusSpring) {
+            control.inMenu = CardInMenu(artworkOnly: artworkOnly,
+                                        offset: CGSize(width: grown.midX - rest.midX, height: grown.midY - rest.midY))
+        }
     }
 
     func closeMenu() {
-        menu?.card?.isInMenu = false
+        withAnimation(TVStyle.focusSpring) { menu?.card?.inMenu = nil }
         withAnimation(.easeOut(duration: 0.2)) { menu = nil }
     }
 }
@@ -94,10 +134,10 @@ private struct PresentationModifier<Presented: View>: ViewModifier {
         func makeCoordinator() -> UUID { id }
         func makeNSView(context: Context) -> NSView { NSView() }
         func updateNSView(_ view: NSView, context: Context) {
-            TVPresenter.shared.show(.init(
-                id: id, layer: context.environment.tvFocusLayer + 1,
+            TVPresenter.shared.show(
+                id, layer: context.environment.tvFocusLayer + 1,
                 content: AnyView(content().environment(\.self, context.environment)), dismiss: dismiss
-            ))
+            )
         }
         static func dismantleNSView(_ view: NSView, coordinator: UUID) { TVPresenter.shared.hide(coordinator) }
     }
@@ -107,7 +147,6 @@ private struct PresentationModifier<Presented: View>: ViewModifier {
 struct TVPresentationHost<Content: View>: View {
     @ViewBuilder let content: Content
     private let presenter = TVPresenter.shared
-    static var menuLayer: Int { 1000 }
 
     var body: some View {
         ZStack {
@@ -115,20 +154,12 @@ struct TVPresentationHost<Content: View>: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .safeAreaPadding(TVStyle.safeArea)
             ForEach(presenter.presentations) { shown in
-                shown.content
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .safeAreaPadding(TVStyle.safeArea)
-                    .modifier(BackHandlerModifier(.dismiss) { shown.dismiss(); return true })
-                    .environment(\.tvFocusLayer, shown.layer)
-                    .environment(\.tvFocusActive, true)
-                    .environment(\.focusSection, nil)
-                    .environment(\.controlActions, ControlActions())
-                    .transition(.opacity)
+                TVPresentedContent(presentation: shown).transition(.opacity)
             }
             if let menu = presenter.menu {
                 TVOpenMenu(menu: menu)
                     .id(menu.id)
-                    .environment(\.tvFocusLayer, Self.menuLayer)
+                    .environment(\.tvFocusLayer, TVPresenter.menuLayer)
                     .transition(.opacity)
             }
         }
@@ -136,89 +167,139 @@ struct TVPresentationHost<Content: View>: View {
     }
 }
 
-/// An open context menu or pull-down: glass with a white capsule on the focused row.
+private struct TVPresentedContent: View {
+    let presentation: TVPresenter.Presentation
+
+    var body: some View {
+        presentation.content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaPadding(TVStyle.safeArea)
+            .modifier(BackHandlerModifier(.dismiss) { presentation.dismiss(); return true })
+            .environment(\.tvFocusLayer, presentation.layer)
+            .environment(\.tvFocusActive, true)
+            .environment(\.focusSection, nil)
+            .environment(\.controlActions, ControlActions())
+    }
+}
+
+/// An open context menu or pull-down, with any submenus overlapping it.
 private struct TVOpenMenu: View {
     let menu: TVPresenter.OpenMenu
-    /// Submenus opened, by their row's title.
-    @State private var path: [TVMenuAction] = []
-
+    @State private var submenus: [Submenu] = []
     /// The card has grown to sit beside its menu.
     @State private var isGrown = false
 
-    private static let width: CGFloat = 448
-    private static let cardScale: CGFloat = 1.12
-    private static let rowHeight: CGFloat = 66
-    private var actions: [TVMenuAction] { path.last?.children ?? menu.actions }
-    private var height: CGFloat { min(960, CGFloat(actions.count) * Self.rowHeight + 32) }
+    private struct Submenu {
+        let opener: TVMenuAction
+        let row: CGRect
+    }
+
+    var body: some View {
+        ZStack {
+            if menu.card != nil { dimming }
+            TVMenuPanel(actions: menu.actions, opened: submenus.first?.opener.id, position: position) { choose($0, at: 0) }
+            ForEach(Array(submenus.enumerated()), id: \.element.opener.id) { i, submenu in
+                TVMenuPanel(actions: submenu.opener.children, opened: submenus.dropFirst(i + 1).first?.opener.id, position: { size, screen in
+                    CGPoint(x: min(submenu.row.maxX - 36, screen.width - 40 - size.width),
+                            y: min(submenu.row.minY - 18, screen.height - 60 - size.height))
+                }) { choose($0, at: i + 1) }
+                .modifier(BackHandlerModifier(.dismiss) { close(to: i); return true })
+                .environment(\.tvFocusLayer, TVPresenter.menuLayer + i + 1)
+                .transition(.opacity)
+            }
+        }
+        .modifier(BackHandlerModifier(.dismiss) { TVPresenter.shared.closeMenu(); return true })
+    }
+
+    private func close(to depth: Int) {
+        withAnimation(.easeOut(duration: 0.2)) { submenus.removeSubrange(depth...) }
+    }
+
+    private func choose(_ action: TVMenuAction, at depth: Int) {
+        if action.children.isEmpty {
+            TVPresenter.shared.closeMenu()
+            action.action()
+        } else if let anchor = TVFocusEngine.shared.focused?.anchor {
+            let submenu = Submenu(opener: action, row: TVFocusEngine.frame(of: anchor))
+            withAnimation(.easeOut(duration: 0.2)) { submenus = submenus.prefix(depth) + [submenu] }
+        }
+    }
+
+    /// The page behind the menu, except the card it belongs to.
+    private var dimming: some View {
+        ZStack {
+            Color.black
+            Group {
+                let artwork = isGrown ? menu.artwork.to : menu.artwork.from
+                RoundedRectangle(cornerRadius: (menu.card?.artworkRadius ?? 0) * artwork.width / max(menu.artwork.from.width, 1), style: .continuous)
+                    .frame(width: artwork.width, height: artwork.height)
+                    .position(x: artwork.midX, y: artwork.midY)
+                if let caption = menu.caption.map({ isGrown ? $0.to : $0.from }) {
+                    // Its soft edge hides that the page behind the caption is lit too.
+                    Rectangle().frame(width: caption.width, height: caption.height).blur(radius: 6)
+                        .position(x: caption.midX, y: caption.midY)
+                }
+            }
+            .blendMode(.destinationOut)
+        }
+        .compositingGroup()
+        .opacity(0.31)
+        .onAppear { withAnimation(TVStyle.focusSpring) { isGrown = true } }
+    }
+
+    private func position(_ size: CGSize, in screen: CGSize) -> CGPoint {
+        let source = menu.source
+        if menu.card != nil {
+            let right = source.maxX + 19
+            return CGPoint(x: right + size.width > screen.width - 40 ? source.minX - 19 - size.width : right, y: source.minY)
+        }
+        return CGPoint(x: source.midX > screen.width / 2 ? source.maxX - size.width : source.minX, y: source.midY)
+    }
+}
+
+/// One menu's glass, with a white capsule on the focused row.
+private struct TVMenuPanel: View {
+    let actions: [TVMenuAction]
+    /// The row whose submenu is showing.
+    let opened: TVMenuAction.ID?
+    let position: (_ size: CGSize, _ screen: CGSize) -> CGPoint
+    let choose: (TVMenuAction) -> Void
+    @State private var contentHeight: CGFloat = 0
+
+    private static let padding: CGFloat = 21
+    private static let safeArea = EdgeInsets(top: 60, leading: 40, bottom: 60, trailing: 40)
 
     var body: some View {
         GeometryReader { screen in
-            let origin = origin(in: screen.size)
-            if let card = menu.card, let preview = card.preview {
-                Color.black.opacity(0.31)
-                let shown = isGrown ? cardFrame(in: screen.size) : menu.source
-                preview(isGrown)
-                    .frame(width: menu.cardSize.width, height: menu.cardSize.height)
-                    .frame(width: menu.source.width, height: menu.source.height, alignment: .top)
-                    .scaleEffect(isGrown ? Self.cardScale : 1)
-                    .position(x: shown.midX, y: shown.midY)
-                    .onAppear { withAnimation(TVStyle.focusSpring) { isGrown = true } }
+            // tvOS leaves room for the arrow of a row that opens another menu.
+            let size = CGSize(width: (actions.contains { !$0.children.isEmpty } ? 430 : 408) + 2 * Self.padding,
+                              height: min(contentHeight, screen.size.height - Self.safeArea.top - Self.safeArea.bottom))
+            let origin = position(size, screen.size)
+            ViewThatFits(in: .vertical) {
+                rows
+                ScrollView { rows }
             }
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(actions) { action in
-                        Button { choose(action) } label: { TVMenuRowLabel(action: action) }
-                            .accessibilityHint(action.accessibilityHint ?? "")
-                            .tvButtonStyle(TVMenuRowStyle())
-                            .tvDefaultFocus(action.isChecked)
-                    }
-                }
-                .padding(16)
-                .id(path.count)
-            }
-            .scrollIndicators(.never)
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(width: Self.width, height: height)
+            .frame(width: size.width)
+            .frame(maxHeight: screen.size.height - Self.safeArea.top - Self.safeArea.bottom, alignment: .top)
+            .fixedSize(horizontal: false, vertical: true)
             .tvGlass(in: RoundedRectangle(cornerRadius: 50, style: .continuous))
             .shadow(color: .black.opacity(0.35), radius: 40, y: 20)
-            .offset(x: origin.x, y: origin.y)
+            .offset(x: min(max(origin.x, Self.safeArea.leading), screen.size.width - Self.safeArea.trailing - size.width),
+                    y: min(max(origin.y, Self.safeArea.top), screen.size.height - Self.safeArea.bottom - size.height))
         }
-        .modifier(BackHandlerModifier(.dismiss) {
-            if path.isEmpty { TVPresenter.shared.closeMenu() } else { path.removeLast() }
-            return true
-        })
     }
 
-    private func choose(_ action: TVMenuAction) {
-        guard action.children.isEmpty else { path.append(action); return }
-        TVPresenter.shared.closeMenu()
-        action.action()
-    }
-
-    /// The grown card, moved to stay inside the safe area.
-    private func cardFrame(in screen: CGSize) -> CGRect {
-        let size = CGSize(width: menu.source.width * Self.cardScale, height: menu.source.height * Self.cardScale)
-        let safe = TVStyle.safeArea
-        return CGRect(x: min(max(menu.source.midX - size.width / 2, safe.leading), screen.width - safe.trailing - size.width),
-                      y: min(max(menu.source.midY - size.height / 2, safe.top), max(safe.top, screen.height - safe.bottom - size.height)),
-                      width: size.width, height: size.height)
-    }
-
-    private func origin(in screen: CGSize) -> CGPoint {
-        let source = menu.source
-        var x: CGFloat, y: CGFloat
-        if menu.card != nil {
-            let card = cardFrame(in: screen)
-            x = card.maxX + 10
-            if x + Self.width > screen.width - 40 { x = card.minX - 10 - Self.width }
-            y = card.minY + 9
-        } else {
-            x = source.midX > screen.width / 2 ? source.maxX - Self.width : source.minX
-            y = source.midY
+    private var rows: some View {
+        VStack(spacing: 0) {
+            ForEach(actions) { action in
+                Button { choose(action) } label: { TVMenuRowLabel(action: action) }
+                    .accessibilityHint(action.accessibilityHint ?? "")
+                    .tvButtonStyle(TVMenuRowStyle(isOpen: action.id == opened))
+                    .tvDefaultFocus(action.isChecked)
+            }
         }
-        x = min(max(x, 40), screen.width - 40 - Self.width)
-        y = min(max(y, 60), screen.height - 60 - height)
-        return CGPoint(x: x, y: y)
+        .padding(Self.padding)
+        .onGeometryChange(for: CGFloat.self, of: \.size.height) { contentHeight = $0 }
     }
 }
 
@@ -229,9 +310,9 @@ private struct TVMenuRowLabel: View {
     var body: some View {
         HStack(spacing: 12) {
             if let symbol = action.isChecked ? "checkmark" : action.systemImage {
-                Image(systemName: symbol).frame(width: 44)
+                Image(systemName: symbol).font(.tv(.body)).frame(width: 43).padding(.leading, -9)
             }
-            Text(action.title).lineLimit(1)
+            Text(action.title).lineLimit(2).multilineTextAlignment(.leading)
             Spacer(minLength: 0)
             if !action.children.isEmpty { Image(systemName: "chevron.right").font(.system(size: 22, weight: .semibold)) }
         }
@@ -240,20 +321,23 @@ private struct TVMenuRowLabel: View {
 }
 
 private struct TVMenuRowStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { Row(label: configuration.label) }
+    let isOpen: Bool
+    func makeBody(configuration: Configuration) -> some View { Row(label: configuration.label, isOpen: isOpen) }
 
     private struct Row<Label: View>: View {
         let label: Label
+        let isOpen: Bool
         @TVControlFocus private var isFocused
 
         var body: some View {
             label
                 .font(.tv(.caption1))
-                .padding(.horizontal, 20)
-                .frame(height: 66)
+                .padding(.horizontal, 21)
+                .padding(.vertical, 15.5)
+                .frame(minHeight: 66)
                 .background {
-                    Capsule().fill(.white).opacity(isFocused ? 1 : 0)
-                        .padding(.vertical, isFocused ? -4 : 0)
+                    RoundedRectangle(cornerRadius: 37, style: .continuous).fill(.white).opacity(isFocused ? 1 : isOpen ? 0.12 : 0)
+                        .padding(isFocused ? -4 : 0)
                         .shadow(color: .black.opacity(isFocused ? 0.35 : 0), radius: 12, y: 8)
                 }
                 .zIndex(isFocused ? 1 : 0)

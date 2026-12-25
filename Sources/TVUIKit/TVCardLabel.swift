@@ -50,7 +50,7 @@ public struct TVCardLabel<Artwork: View, Caption: View>: View {
                 #if os(macOS)
                 // Above the focused artwork's shadow.
                 .zIndex(1)
-                .opacity(cardInMenu == .artwork ? 0 : 1)
+                .opacity(cardInMenu?.artworkOnly == true ? 0 : 1)
                 #endif
         }
     }
@@ -66,21 +66,25 @@ private struct CardLift: ViewModifier {
     @Environment(\.focusControl) private var control
     @Environment(\.cardInMenu) private var cardInMenu
 
-    private static let sheen = LinearGradient(stops: [
-        .init(color: .white.opacity(0.1), location: 0), .init(color: .white.opacity(0.05), location: 0.18),
-        .init(color: .white.opacity(0.02), location: 0.33), .init(color: .clear, location: 0.55),
-    ], startPoint: .top, endPoint: .bottom)
+    /// Light from above, left of the middle, as wide and deep as the card is high.
+    private var sheen: some View {
+        let height = size.height, glow = Color.white.opacity(0.19 * min(1, height / size.width))
+        // A bell curve out to three deviations.
+        let stops = [1, 0.88, 0.61, 0.33, 0.14, 0.04, 0].enumerated().map { i, share in
+            Gradient.Stop(color: glow.opacity(share), location: Double(i) / 6)
+        }
+        return EllipticalGradient(stops: stops, center: .center, endRadiusFraction: 0.5)
+            .frame(width: height * 0.33 * 6, height: height * 0.23 * 6)
+            .position(x: size.width * 0.35, y: 0)
+    }
 
     private static let rim = LinearGradient(stops: [
         .init(color: .white.opacity(0.6), location: 0), .init(color: .white.opacity(0.3), location: 0.1),
     ], startPoint: .top, endPoint: .bottom)
 
     private var lift: CGFloat {
-        switch cardInMenu {
-        case .whole: 1.04
-        case .artwork: 1
-        case nil: isFocused ? TVStyle.cardLift(size) : 1
-        }
+        if let cardInMenu { return cardInMenu.artworkOnly ? CardInMenu.scale : CardInMenu.artworkLift }
+        return isFocused ? TVStyle.cardLift(size) : 1
     }
 
     func body(content: Content) -> some View {
@@ -89,22 +93,29 @@ private struct CardLift: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
             .overlay {
-                ZStack {
-                    Self.sheen
-                    shape.strokeBorder(.white.opacity(0.25), lineWidth: 4).blur(radius: 5)
+                if isFocused {
+                    ZStack {
+                        sheen
+                        shape.strokeBorder(.white.opacity(0.22), lineWidth: 4).blur(radius: 5)
+                    }
+                    .transition(.opacity)
                 }
-                .opacity(isFocused ? 1 : 0)
             }
             .clipShape(shape)
             .overlay {
                 ZStack {
                     shape.strokeBorder(.white.opacity(0.12), lineWidth: 1).opacity(isFocused ? 0 : 1)
-                    shape.strokeBorder(Self.rim, lineWidth: 1.5).opacity(isFocused ? 1 : 0)
+                    if isFocused { shape.strokeBorder(Self.rim, lineWidth: 1.5).transition(.opacity) }
                 }
             }
-            .background(shape.fill(.black).shadow(color: .black.opacity(0.54), radius: 24, y: 22).opacity(isFocused ? 1 : 0))
-            .background(ViewAnchor { control?.artwork = $0 })
+            .background {
+                if isFocused {
+                    shape.fill(.black).shadow(color: .black.opacity(0.54), radius: 24, y: 22).transition(.opacity)
+                }
+            }
+            .background(ViewAnchor { control?.artwork = $0; control?.artworkRadius = radius })
             .scaleEffect(lift)
+            .offset(cardInMenu.map { $0.artworkOnly ? $0.offset : .zero } ?? .zero)
             .animation(TVStyle.focusSpring, value: isFocused)
     }
 }

@@ -53,17 +53,13 @@ final class FocusScroller: NSObject {
 
     /// Whether there is more content that way. Room past the content, from an inset, holds nothing to find.
     func canScroll(_ scroll: NSScrollView, _ direction: MoveCommandDirection) -> Bool {
-        let at = target(of: scroll), insets = scroll.contentView.contentInsets
-        var range = range(of: scroll)
-        range.origin.x += insets.left
-        range.origin.y += insets.top
-        range.size.width -= insets.left + insets.right
-        range.size.height -= insets.top + insets.bottom
+        let shown = CGRect(origin: target(of: scroll), size: scroll.contentView.bounds.size)
+        let content = scroll.documentView?.frame ?? shown
         return switch direction {
-        case .up: at.y > range.minY + 1
-        case .down: at.y < range.maxY - 1
-        case .left: at.x > range.minX + 1
-        case .right: at.x < range.maxX - 1
+        case .up: shown.minY > content.minY + 1
+        case .down: shown.maxY < content.maxY - 1
+        case .left: shown.minX > content.minX + 1
+        case .right: shown.maxX < content.maxX - 1
         @unknown default: false
         }
     }
@@ -125,7 +121,10 @@ final class FocusScroller: NSObject {
         if control.isNavigation {
             isPageScrolled = false
         } else {
-            page = TVFocusEngine.scrolls(around: anchor).last { range(of: $0).height > 0 }
+            // tvOS follows only a scroll view as wide as the page, not a list beside something else.
+            page = TVFocusEngine.scrolls(around: anchor).last {
+                range(of: $0).height > 0 && $0.frame.width > 0.9 * ($0.window?.frame.width ?? 0)
+            }
             isPageScrolled = page.map { target(of: $0).y > range(of: $0).minY + 1 } ?? false
         }
     }
