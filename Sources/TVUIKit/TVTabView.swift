@@ -88,9 +88,7 @@ extension View {
         #if os(tvOS)
         toolbar(.hidden, for: .tabBar)
         #else
-        safeAreaPadding(.top, TVStyle.safeArea.top)
-            .ignoresSafeArea(edges: .top)
-            .preference(key: TabBarHiddenKey.self, value: true)
+        preference(key: TabBarHiddenKey.self, value: true)
         #endif
     }
 }

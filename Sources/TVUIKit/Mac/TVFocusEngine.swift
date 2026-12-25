@@ -182,6 +182,8 @@ public final class TVFocusEngine {
             return
         }
         if focused.map(isCandidate) != true { validate() }
+        // Nothing to focus on the page showing: only Back does anything, not the control still focused under it.
+        if let focused, focused.layer < topLayer, button != .back { return }
 
         switch (button, phase) {
         case (.select, .down):
@@ -243,13 +245,16 @@ public final class TVFocusEngine {
     // MARK: Candidates
 
     private var candidates: [FocusControl] {
-        let live = controls.values.filter(isCandidate)
-        let top = live.map(\.layer).max()
-        return live.filter { $0.layer == top }
+        let top = topLayer
+        return controls.values.filter { $0.layer == top && isCandidate($0) }
     }
 
-    /// The layer focus is on: the highest one with a control on it.
-    public var topLayer: Int { controls.values.filter(isCandidate).map(\.layer).max() ?? 0 }
+    /// The layer presses go to: the highest with a control on it, or a page presented without any, such as a
+    /// loading player.
+    public var topLayer: Int {
+        let presented = backHandlers.values.filter { $0.kind == .dismiss && $0.isActive }.map(\.layer)
+        return (controls.values.filter(isCandidate).map(\.layer) + presented).max() ?? 0
+    }
 
     private func isCandidate(_ control: FocusControl) -> Bool {
         guard control.isActive, control.isEnabled, let anchor = control.anchor else { return false }
@@ -539,7 +544,8 @@ public final class TVFocusEngine {
             return
         }
         guard let layer = all.first?.layer else {
-            loseFocus()
+            // A page presented with nothing to focus leaves focus where Back returns to.
+            if focused?.layer ?? topLayer >= topLayer { loseFocus() }
             return
         }
         refreshFrames(all)
@@ -553,7 +559,7 @@ public final class TVFocusEngine {
         // Gone from a page that is still showing: a new default control, as in a panel that replaced the
         // button, else what took its place, such as the first card of a row that replaced its loading
         // placeholder. Anything else is a new page.
-        if let focused, controls[ObjectIdentifier(focused)] == nil, focused.layer == layer, !awaitsDefault {
+        if !isReturning, let focused, controls[ObjectIdentifier(focused)] == nil, focused.layer == layer, !awaitsDefault {
             if let new = all.first(where: { $0.actions.prefersDefaultFocus && $0.arrival > arrivalsAtFocus }) {
                 focus(new)
                 return

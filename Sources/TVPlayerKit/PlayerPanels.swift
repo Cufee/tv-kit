@@ -138,14 +138,16 @@ struct OptionsPanel: View {
     private func row(id: String, title: String, detail: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
-                Text(title)
-                    .lineLimit(1)
-                if let detail {
-                    // "Auto · Playing 720p": what adaptive streaming picked right now.
-                    Text(detail)
-                        .font(.system(size: 23, weight: .medium))
-                        .opacity(0.6)
+                HStack(spacing: 60) {
+                    Text(title)
                         .lineLimit(1)
+                    if let detail {
+                        // "Auto · Playing 720p": what adaptive streaming picked right now.
+                        Text(detail)
+                            .font(.system(size: 23, weight: .medium))
+                            .opacity(0.6)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 12)
                 if selected {
