@@ -1,0 +1,503 @@
+import SwiftUI
+
+public extension View {
+    /// A search field over this content. On the Mac it is tvOS's: a line of text above a one-row keyboard.
+    /// It scrolls away with the content when applied inside a scroll view.
+    /// - Parameter suggestions: Queries offered in a row under the keyboard. Choosing one makes it the text.
+    func tvSearchable(text: Binding<String>, prompt: String, suggestions: [String] = []) -> some View {
+        #if os(tvOS)
+        searchable(text: text, prompt: Text(prompt))
+            .searchSuggestions { ForEach(suggestions, id: \.self) { Text($0).searchCompletion($0) } }
+        #else
+        modifier(SearchField(text: text, prompt: prompt, suggestions: suggestions))
+        #endif
+    }
+}
+
+/// A line of text the viewer types. On the Mac, as on tvOS, Select opens a full-screen keyboard, whose
+/// "next" goes on to the text field below this one.
+public struct TVTextField: View {
+    let title: String
+    @Binding var text: String
+    let isSecure: Bool
+
+    public init(_ title: String, text: Binding<String>, isSecure: Bool = false) {
+        self.title = title
+        _text = text
+        self.isSecure = isSecure
+    }
+
+    #if os(tvOS)
+    public var body: some View {
+        if isSecure { SecureField(title, text: $text) } else { TextField(title, text: $text) }
+    }
+    #else
+    @State private var field = EntryField()
+    @State private var isTyping = false
+
+    public var body: some View {
+        let _ = (field.title, field.text, field.isSecure) = (title, $text, isSecure)
+        Button { isTyping = true } label: {
+            Text(text.isEmpty ? title : isSecure ? EntryField.dots(text) : text).lineLimit(1)
+        }
+        .tvButtonStyle(FieldStyle(isEmpty: text.isEmpty))
+        .background(ViewAnchor { field.anchor = $0 })
+        .onAppear { EntryField.all.append(field) }
+        .onDisappear { EntryField.all.removeAll { $0 === field } }
+        .accessibilityLabel(title)
+        .accessibilityValue(isSecure ? "" : text)
+        .tvPresentation(isPresented: $isTyping) { TextEntry(field: field) { isTyping = false } }
+    }
+    #endif
+}
+
+#if os(macOS)
+/// A text field on screen, for "next" to find the one after it.
+@MainActor
+private final class EntryField {
+    static var all: [EntryField] = []
+
+    var title = ""
+    var text = Binding.constant("")
+    var isSecure = false
+    weak var anchor: NSView?
+
+    /// `field` and those under it, in order.
+    static func from(_ field: EntryField) -> [EntryField] {
+        func top(_ field: EntryField) -> CGFloat { field.anchor.map { TVFocusEngine.frame(of: $0).minY } ?? .infinity }
+        let sorted = all.filter { $0.anchor?.window != nil }.sorted { top($0) < top($1) }
+        return Array(sorted.drop { $0 !== field })
+    }
+
+    static func dots(_ text: String) -> String { String(repeating: "●", count: text.count) }
+}
+
+private struct FieldStyle: ButtonStyle {
+    let isEmpty: Bool
+
+    func makeBody(configuration: Configuration) -> some View { Field(label: configuration.label, isEmpty: isEmpty) }
+
+    private struct Field<Label: View>: View {
+        let label: Label
+        let isEmpty: Bool
+        @TVControlFocus private var isFocused
+
+        var body: some View {
+            label
+                .font(.tv(.body))
+                .foregroundStyle((isFocused ? Color.black : .white).opacity(isEmpty ? (isFocused ? 0.25 : 0.4) : 1))
+                .padding(.horizontal, 30)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 71)
+                .background {
+                    Capsule().fill(isFocused ? Color(white: 0.91) : .black.opacity(0.35))
+                        .padding(isFocused ? -4 : 0)
+                        .shadow(color: .black.opacity(isFocused ? 0.4 : 0), radius: 20, y: 12)
+                }
+                .animation(TVStyle.focusSpring, value: isFocused)
+        }
+    }
+}
+
+// MARK: - Full-screen entry
+
+private struct TextEntry: View {
+    let close: () -> Void
+    @State private var fields: [EntryField]
+    @State private var index = 0
+
+    init(field: EntryField, close: @escaping () -> Void) {
+        self.close = close
+        _fields = State(initialValue: EntryField.from(field))
+    }
+
+    var body: some View {
+        if fields.indices.contains(index) {
+            let field = fields[index]
+            Page(title: field.title, text: field.text, isSecure: field.isSecure, isLast: index == fields.count - 1) {
+                if index == fields.count - 1 { close() } else { index += 1 }
+            }
+            .id(index)
+        }
+    }
+
+    private struct Page: View {
+        let title: String
+        @Binding var text: String
+        let isSecure: Bool
+        let isLast: Bool
+        let finish: () -> Void
+        @State private var layout = KeyLayout.lower
+        @FocusState private var firstKeyHasFocus: Bool
+
+        var body: some View {
+            VStack(spacing: 0) {
+                Text(title)
+                    .font(.tv(.title2))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .frame(height: 69)
+                    .padding(.top, 221)
+                Text(isSecure ? EntryField.dots(text) : text)
+                    .font(.system(size: 48, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .padding(.horizontal, 30)
+                    .frame(width: 600, height: 70, alignment: .leading)
+                    .background(.white.opacity(0.03), in: Capsule())
+                    .padding(.top, 70)
+                KeyRow(keys: layout.keys, showsLayoutKey: false, pitch: 54, text: $text, layout: $layout, firstKey: $firstKeyHasFocus)
+                    .padding(.top, 32)
+                HStack(spacing: 0) {
+                    ForEach(Array("1234567890.-_!@#$%^&*"), id: \.self) { key in
+                        CharacterKey(key: key, width: 54) { text.append(key) }
+                    }
+                }
+                // The system's row is as wide as if it had a key more.
+                .padding(.trailing, 22)
+                .padding(.top, 14)
+                HStack(spacing: 0) {
+                    ForEach([KeyLayout.upper, .lower, .symbols], id: \.self) { choice in
+                        Button(choice.title) { layout = choice }.tvButtonStyle(LayoutStyle(isSelected: choice == layout))
+                    }
+                }
+                .background(.white.opacity(0.2), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(.top, 24)
+                Button(isLast ? "done" : "next", action: finish)
+                    .tvButtonStyle(FinishStyle())
+                    .padding(.top, 112)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea()
+            .background { Rectangle().fill(.ultraThinMaterial).overlay(Color.black.opacity(0.85)).ignoresSafeArea() }
+            .tvPlayPauseCommand { layout = layout == .lower ? .upper : .lower }
+            // "next" leaves focus on a button of the page before.
+            .onAppear { firstKeyHasFocus = true }
+            .modifier(TypedText(text: $text))
+        }
+    }
+}
+
+private struct LayoutStyle: ButtonStyle {
+    let isSelected: Bool
+
+    func makeBody(configuration: Configuration) -> some View { Segment(label: configuration.label, isSelected: isSelected) }
+
+    private struct Segment<Label: View>: View {
+        let label: Label
+        let isSelected: Bool
+        @TVControlFocus private var isFocused
+
+        var body: some View {
+            label
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(isFocused ? .black : .white.opacity(isSelected ? 1 : 0.5))
+                .frame(width: 98.5, height: 60)
+                .background {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color(white: 0.91))
+                        .padding(-8)
+                        .shadow(color: .black.opacity(0.4), radius: 12, y: 8)
+                        .opacity(isFocused ? 1 : 0)
+                }
+                .zIndex(isFocused ? 1 : 0)
+                .animation(TVStyle.focusSpring, value: isFocused)
+        }
+    }
+}
+
+private struct FinishStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Pill(label: configuration.label) }
+
+    private struct Pill<Label: View>: View {
+        let label: Label
+        @TVControlFocus private var isFocused
+
+        var body: some View {
+            label
+                .font(.tv(.body))
+                .foregroundStyle(isFocused ? .black : .white)
+                .padding(.horizontal, 30)
+                .frame(height: 58)
+                .background(Capsule().fill(isFocused ? Color(white: 0.91) : .white.opacity(0.1)))
+                .scaleEffect(isFocused ? 1.08 : 1)
+                .animation(TVStyle.focusSpring, value: isFocused)
+        }
+    }
+}
+
+// MARK: - Search
+
+private struct SearchField: ViewModifier {
+    @Binding var text: String
+    let prompt: String
+    let suggestions: [String]
+    @State private var layout = KeyLayout.lower
+    @FocusState private var firstKeyHasFocus: Bool
+
+    func body(content: Content) -> some View {
+        VStack(spacing: 0) {
+            // Laid out from the screen's edges, wherever it is applied.
+            field.ignoresSafeArea(edges: .horizontal)
+            content
+        }
+        .tvPlayPauseCommand { layout = layout.next }
+        .modifier(TypedText(text: $text))
+    }
+
+    private var field: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 40) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 49, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .frame(width: 56)
+                Text(text.isEmpty ? prompt : text)
+                    .font(.tv(.title2, weight: .bold))
+                    .foregroundStyle(.white.opacity(text.isEmpty ? 0.3 : 0.5))
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, TVStyle.edge + 24)
+            .frame(height: 70)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(prompt)
+            .accessibilityValue(text)
+
+            KeyRow(keys: layout.keys, showsLayoutKey: true, pitch: layout == .symbols ? 46 : 54, text: $text, layout: $layout, firstKey: $firstKeyHasFocus)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 34.5)
+            if suggestions.isEmpty {
+                Rectangle().fill(.white.opacity(0.3))
+                    .frame(height: 1)
+                    .padding(.horizontal, TVStyle.edge)
+                    .padding(.top, 46)
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 20) {
+                        ForEach(suggestions, id: \.self) { suggestion in
+                            Button(suggestion) { text = suggestion }.tvButtonStyle(SuggestionStyle())
+                        }
+                    }
+                    .padding(.horizontal, TVStyle.edge)
+                }
+                .scrollIndicators(.never)
+                .scrollClipDisabled()
+                .tvFocusSection()
+                .padding(.top, 42)
+                .padding(.bottom, 41)
+            }
+        }
+    }
+}
+
+private struct SuggestionStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Chip(label: configuration.label) }
+
+    private struct Chip<Label: View>: View {
+        let label: Label
+        @TVControlFocus private var isFocused
+
+        var body: some View {
+            label
+                .font(.tv(.body))
+                .lineLimit(1)
+                .foregroundStyle(isFocused ? .black : .white)
+                .padding(.horizontal, 23)
+                .frame(height: 66)
+                .background(Capsule().fill(.white.opacity(isFocused ? 1 : 0)))
+                .glassEffect(isFocused ? .identity : .regular, in: Capsule())
+                .scaleEffect(isFocused ? TVStyle.capsuleLift : 1)
+                .shadow(color: .black.opacity(isFocused ? 0.4 : 0), radius: 20, y: 12)
+                .animation(TVStyle.focusSpring, value: isFocused)
+        }
+    }
+}
+
+// MARK: - Keys
+
+private enum KeyLayout: Hashable {
+    case lower, upper, numbers, symbols
+
+    var keys: [Character] {
+        switch self {
+        case .lower: Array("abcdefghijklmnopqrstuvwxyz")
+        case .upper: Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        case .numbers: Array("1234567890")
+        case .symbols: Array("`'\";:~=*+-_,.?!@#$%^&|/\\()[]{}<>")
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .lower: "abc"
+        case .upper: "ABC"
+        case .numbers: "123"
+        case .symbols: "#+="
+        }
+    }
+
+    /// The one-row keyboard goes round letters, numbers and symbols.
+    var next: KeyLayout {
+        switch self {
+        case .lower, .upper: .numbers
+        case .numbers: .symbols
+        case .symbols: .lower
+        }
+    }
+}
+
+/// tvOS's row of keys: a layout key, Space, the characters, Delete.
+private struct KeyRow: View {
+    let keys: [Character]
+    let showsLayoutKey: Bool
+    let pitch: CGFloat
+    @Binding var text: String
+    @Binding var layout: KeyLayout
+    let firstKey: FocusState<Bool>.Binding
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if showsLayoutKey {
+                Button(layout.next.title) { layout = layout.next }
+                    .tvButtonStyle(WordStyle(width: 59, size: 20))
+                    .frame(width: 89, alignment: .leading)
+            }
+            Button("SPACE") { text.append(" ") }
+                .tvButtonStyle(WordStyle(width: 89, size: 18))
+                .padding(.trailing, showsLayoutKey ? 30 : 14.5)
+                .padding(.leading, showsLayoutKey ? 0 : -14.5)
+            ForEach(keys, id: \.self) { key in
+                if key == keys.first {
+                    CharacterKey(key: key, width: pitch) { text.append(key) }.tvFocused(firstKey).tvDefaultFocus()
+                } else {
+                    CharacterKey(key: key, width: pitch) { text.append(key) }
+                }
+            }
+            Button { if !text.isEmpty { text.removeLast() } } label: {
+                Image(systemName: "delete.left.fill").accessibilityLabel("Delete")
+            }
+            .tvButtonStyle(CharacterStyle(width: 74, size: 36, inset: 20))
+        }
+        .frame(height: 64)
+    }
+}
+
+private struct CharacterKey: View {
+    let key: Character
+    let width: CGFloat
+    let type: () -> Void
+
+    var body: some View {
+        Button(String(key), action: type).tvButtonStyle(CharacterStyle(width: width, size: 48))
+    }
+}
+
+private struct CharacterStyle: ButtonStyle {
+    let width: CGFloat
+    let size: CGFloat
+    /// Moves the glyph and its platter toward the trailing edge.
+    var inset: CGFloat = 0
+
+    func makeBody(configuration: Configuration) -> some View {
+        Key(label: configuration.label, width: width, size: size, inset: inset, isPressed: configuration.isPressed)
+    }
+
+    private struct Key<Label: View>: View {
+        let label: Label
+        let width: CGFloat
+        let size: CGFloat
+        let inset: CGFloat
+        let isPressed: Bool
+        @TVControlFocus private var isFocused
+
+        var body: some View {
+            label
+                .font(.system(size: size))
+                .foregroundStyle(isFocused ? .black : .white.opacity(0.5))
+                .scaleEffect(isFocused ? 1.1 : 1)
+                .background {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(Color(white: 0.91))
+                        .frame(width: 66, height: 76)
+                        .shadow(color: .black.opacity(0.5), radius: 12, y: 8)
+                        .opacity(isFocused ? 1 : 0)
+                }
+                .padding(.leading, inset)
+                .frame(width: width, height: 64)
+                .zIndex(isFocused ? 1 : 0)
+                .animation(TVStyle.focusSpring, value: isFocused)
+        }
+    }
+}
+
+/// Space and the layout key: a grey cap with a word on it, outlined when focused.
+private struct WordStyle: ButtonStyle {
+    let width: CGFloat
+    let size: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View { Cap(label: configuration.label, width: width, size: size) }
+
+    private struct Cap<Label: View>: View {
+        let label: Label
+        let width: CGFloat
+        let size: CGFloat
+        @TVControlFocus private var isFocused
+
+        var body: some View {
+            label
+                .font(.system(size: size, weight: .medium))
+                .foregroundStyle(isFocused ? .white : .black)
+                .frame(width: width, height: 38)
+                .background {
+                    if isFocused {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(.black)
+                            .strokeBorder(.white, lineWidth: 5)
+                            .padding(.horizontal, -10)
+                            .padding(.vertical, -8.5)
+                    } else {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.white.opacity(0.5))
+                    }
+                }
+                .frame(height: 64)
+                .zIndex(isFocused ? 1 : 0)
+                .animation(TVStyle.focusSpring, value: isFocused)
+        }
+    }
+}
+
+/// A real keyboard types into `text` while this shows.
+private struct TypedText: ViewModifier {
+    @Binding var text: String
+    @Environment(\.tvFocusActive) private var isActive
+    @State private var id = UUID()
+    /// Whose text typing goes to: a page that opens takes it before the one it covers gives it up.
+    @MainActor private static var owner: UUID?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: isActive, initial: true) { _, isActive in if isActive { listen() } else { stop() } }
+            .onDisappear { stop() }
+    }
+
+    private func listen() {
+        Self.owner = id
+        TVRemoteInput.onText = { typed in
+            if typed == "\u{7f}" {
+                if !text.isEmpty { text.removeLast() }
+            } else if !typed.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
+                text += typed
+            }
+        }
+    }
+
+    private func stop() {
+        guard Self.owner == id else { return }
+        Self.owner = nil
+        TVRemoteInput.onText = nil
+    }
+}
+#endif

@@ -83,6 +83,8 @@ SwiftUI's own focus, navigation and presentation modifiers don't work with a rem
 | `NavigationStack`, `TabView`, `List` | `TVNavigationStack`, `TVTabView`, `TVList` |
 | `fullScreenCover`, `sheet`, `alert`, `confirmationDialog` | `tvCover`, `tvSheet`, `tvAlert`, `tvConfirm` |
 | `contextMenu`, `Menu` | `tvContextMenu`, `TVMenu` |
+| `searchable`, `TextField`, `SecureField` | `tvSearchable`, `TVTextField` |
+| `Picker` with `.segmented` | `TVSegmentedPicker` |
 | `glassEffect` | `tvGlass(in:)` |
 
 Keep sign-ins in a [TVSecretFile](Sources/TVUIKit/Mac/TVSecretFile.swift) if the app isn't signed for a developer team. The Keychain asks for permission again after each update of such an app, in a dialog a remote can't answer.
