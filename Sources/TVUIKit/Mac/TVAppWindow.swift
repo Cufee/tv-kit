@@ -58,7 +58,11 @@ public final class TVAppWindow: NSObject {
     }
 
     /// Back at the app's root: quits, so the launcher underneath shows.
-    public static func leaveApp() { NSApp.terminate(nil) }
+    public static func leaveApp() {
+        // From the run loop, not the main queue: an app that finishes its work before quitting waits inside
+        // `terminate`, and the main queue runs nothing until this returns.
+        RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+    }
 
     private init<Content: View>(_ content: Content) {
         let frame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)

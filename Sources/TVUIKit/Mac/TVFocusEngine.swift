@@ -46,6 +46,8 @@ final class FocusControl {
     @ObservationIgnored var artworkRadius: CGFloat = 0
     /// Where the control is in the window, or will be once scrolling settles. Read by `refreshFrames`.
     @ObservationIgnored fileprivate(set) var frame: CGRect = .null
+    /// When it came on screen, counted in controls.
+    @ObservationIgnored fileprivate var arrival = 0
 
     /// In a tab bar or sidebar, where a new page never starts.
     var isNavigation: Bool { actions.isNavigation || sections.contains { $0.entry != nil } }
@@ -107,6 +109,9 @@ public final class TVFocusEngine {
     public private(set) var hasUserInput = false
 
     private var controls: [ObjectIdentifier: FocusControl] = [:]
+    private var arrivals = 0
+    /// `arrivals` when focus last moved.
+    private var arrivalsAtFocus = 0
     private var backHandlers: [ObjectIdentifier: BackHandler] = [:]
     private var interceptors: [Interceptor] = []
     private struct Interceptor {
@@ -137,6 +142,8 @@ public final class TVFocusEngine {
     // MARK: Registration
 
     func register(_ control: FocusControl) {
+        arrivals += 1
+        control.arrival = arrivals
         controls[ObjectIdentifier(control)] = control
         scheduleValidate()
     }
@@ -278,6 +285,12 @@ public final class TVFocusEngine {
     /// The scroll views around `view`, innermost first.
     static func scrolls(around view: NSView) -> [NSScrollView] {
         Array(sequence(first: view.enclosingScrollView, next: { $0?.enclosingScrollView }).prefix { $0 != nil }.compactMap { $0 })
+    }
+
+    /// Where the controls in `scroll` sit in its content.
+    func frames(in scroll: NSScrollView) -> [CGRect] {
+        candidates.compactMap(\.anchor).filter { $0.isDescendant(of: scroll) }
+            .map { scroll.contentView.convert($0.bounds, from: $0) }
     }
 
     // MARK: Moving
@@ -426,6 +439,7 @@ public final class TVFocusEngine {
         unready = nil
         if let anchor = control.anchor { control.frame = settledFrame(of: anchor) }
         focused = control
+        arrivalsAtFocus = arrivals
         control.isFocused = true
         previous?.isFocused = false
         for section in control.sections { section.lastFocused = control }
@@ -441,12 +455,38 @@ public final class TVFocusEngine {
     /// SwiftUI moved its focus, because a view set its `@FocusState`: follow it.
     func adopt(_ control: FocusControl) {
         guard control !== focused else { return }
-        guard isCandidate(control), control.layer >= topLayer else {
+        guard isCandidate(control) else {
             unready = control
             return
         }
-        awaitsDefault = false
-        focus(control, mirror: false)
+        // SwiftUI picks a control of its own under a sheet that opens.
+        guard control.layer >= topLayer else { return }
+        // SwiftUI picks a control of its own when a sheet or a page closes. Focus goes back to the one that
+        // opened it.
+        if isReturning || focused?.layer ?? 0 > control.layer {
+            validate()
+            return
+        }
+        guard let old = focused else {
+            awaitsDefault = false
+            focus(control, mirror: false)
+            return
+        }
+        // SwiftUI also picks a control of its own when the focused one is about to go: a tab, or any card while
+        // a page closes. What it is shows once the update is over.
+        DispatchQueue.main.async { [self] in
+            MainActor.assumeIsolated {
+                guard focused === old else { return }
+                let isSwiftUIsPick = isReturning || control.isNavigation && !old.isNavigation && !isCandidate(old)
+                if isCandidate(control), !isSwiftUIsPick {
+                    awaitsDefault = false
+                    focus(control, mirror: false)
+                } else {
+                    control.setSystemFocus(false)
+                    validate()
+                }
+            }
+        }
     }
 
     /// Focuses the control last focused in `section`, or its entry. False when focus is already there.
@@ -487,7 +527,9 @@ public final class TVFocusEngine {
             focus(control, mirror: false)
             return
         }
-        if let focused, all.contains(where: { $0 === focused }) {
+        // A closing page stays focusable while it fades out.
+        let canReturn = isReturning && all.contains { $0 === returnTarget?.value }
+        if !canReturn, let focused, all.contains(where: { $0 === focused }) {
             if awaitsDefault, !focused.actions.prefersDefaultFocus, let first = all.first(where: \.actions.prefersDefaultFocus) {
                 refreshFrames(all)
                 focus(first)
@@ -502,12 +544,18 @@ public final class TVFocusEngine {
         // Leaving a layer returns to what had focus under it, as Back from a page does.
         if isReturning || layer < focused?.layer ?? 0,
            let back = (history + [returnTarget].compactMap { $0 }).last(where: { entry in all.contains { $0 === entry.value && !(isReturning && $0.isNavigation) } })?.value {
+            awaitsDefault = false
             focus(back)
             return
         }
-        // Gone from a page that is still showing: what took its place, such as the first card of a row that
-        // replaced its loading placeholder. Anything else is a new page.
+        // Gone from a page that is still showing: a new default control, as in a panel that replaced the
+        // button, else what took its place, such as the first card of a row that replaced its loading
+        // placeholder. Anything else is a new page.
         if let focused, controls[ObjectIdentifier(focused)] == nil, focused.layer == layer, !awaitsDefault {
+            if let new = all.first(where: { $0.actions.prefersDefaultFocus && $0.arrival > arrivalsAtFocus }) {
+                focus(new)
+                return
+            }
             let place = focused.frame.origin
             func distance(_ control: FocusControl) -> CGFloat { hypot(control.frame.minX - place.x, control.frame.minY - place.y) }
             if let next = all.filter({ $0.isNavigation == focused.isNavigation }).min(by: { distance($0) < distance($1) }) {

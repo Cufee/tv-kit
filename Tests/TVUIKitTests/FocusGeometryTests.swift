@@ -49,6 +49,17 @@ func pagesRestWhereTVOSRestsThem(item: ClosedRange<Double>, before: Double, afte
     #expect(rest == CGFloat(after))
 }
 
+/// Also measured there: nothing to focus above a button leaves the page at its start, nothing below at its end.
+@Test func theFirstAndLastControlsShowTheEndsOfThePage() {
+    func rest(_ item: ClosedRange<CGFloat>, from offset: CGFloat, height: CGFloat, first: Bool = false, last: Bool = false) -> CGFloat {
+        FocusGeometry.offset(showing: item, margin: 180, from: offset, viewport: 1080, content: 0...height, isFirst: first, isLast: last)
+    }
+    #expect(rest(449...518, from: 153, height: 1750, first: true) == 0)
+    #expect(rest(449...518, from: 153, height: 1750) == 153)
+    #expect(rest(544...610, from: 0, height: 1113, last: true) == 33)
+    #expect(rest(1300...1366, from: 200, height: 2400, last: true) == 466)
+}
+
 @Test func anItemTooTallForThePageShowsFromItsStart() {
     #expect(FocusGeometry.offset(showing: 2000...3500, margin: 180, from: 0, viewport: 1080, content: 0...9000) == 2000)
 }

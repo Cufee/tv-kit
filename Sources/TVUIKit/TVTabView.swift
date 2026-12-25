@@ -38,7 +38,9 @@ public struct TVTabView<ID: Hashable, Page: View>: View {
     @State private var opened: Set<ID> = []
     @State private var bar = FocusSection()
 
-    private var isHidden: Bool { TVFocusEngine.shared.scroller.isPageScrolled }
+    @State private var isPageCovering = false
+
+    private var isHidden: Bool { isPageCovering || TVFocusEngine.shared.scroller.isPageScrolled }
 
     public var body: some View {
         ZStack(alignment: .top) {
@@ -46,6 +48,7 @@ public struct TVTabView<ID: Hashable, Page: View>: View {
                 ActivePage(isShowing: tab.id == selection, content: page(tab.id))
             }
             .safeAreaPadding(.top, TVTabBarMetrics.pageTop - TVStyle.safeArea.top)
+            .onPreferenceChange(TabBarHiddenKey.self) { isPageCovering = $0 }
 
             HStack(spacing: 6) {
                 ForEach(tabs) { tab in
@@ -63,6 +66,7 @@ public struct TVTabView<ID: Hashable, Page: View>: View {
             .tvGlass(in: Capsule())
             .transformEnvironment(\.controlActions) { $0.isNavigation = true }
             .environment(\.focusSection, bar)
+            .environment(\.tvFocusActive, !isPageCovering)
             .background(ViewAnchor { bar.anchor = $0 })
             .padding(.top, TVTabBarMetrics.top - TVStyle.safeArea.top)
             .offset(y: isHidden ? -(TVTabBarMetrics.top + TVTabBarMetrics.height + 20) : 0)
@@ -78,7 +82,25 @@ public struct TVTabView<ID: Hashable, Page: View>: View {
     #endif
 }
 
+extension View {
+    /// Takes the tab bar away while this page shows, such as one pushed over a tab.
+    public func tvHidesTabBar() -> some View {
+        #if os(tvOS)
+        toolbar(.hidden, for: .tabBar)
+        #else
+        safeAreaPadding(.top, TVStyle.safeArea.top)
+            .ignoresSafeArea(edges: .top)
+            .preference(key: TabBarHiddenKey.self, value: true)
+        #endif
+    }
+}
+
 #if os(macOS)
+struct TabBarHiddenKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
 enum TVTabBarMetrics {
     static let top: CGFloat = 46
     static let height: CGFloat = 68
@@ -115,7 +137,7 @@ private struct TabStyle: ButtonStyle {
                 .foregroundStyle(isFocused ? .black : .white)
                 .padding(.horizontal, 32)
                 .frame(height: 52)
-                .background(Capsule().fill(.white.opacity(isFocused ? 1 : isSelected ? 0.1 : 0)).padding(isFocused ? -4 : 0))
+                .background(Capsule().fill(isFocused ? Color(white: 0.91) : .white.opacity(isSelected ? 0.1 : 0)).padding(isFocused ? -4 : 0))
                 .animation(TVStyle.focusSpring, value: isFocused)
                 .onChange(of: isFocused) { _, focused in if focused, !isSelected { onFocus() } }
         }

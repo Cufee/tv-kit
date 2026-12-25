@@ -128,8 +128,11 @@ final class FocusScroller: NSObject {
             if range.height > 0, let y = control.scrollOffset?(item, CGRect(origin: to, size: clip.bounds.size)) {
                 to.y = y
             } else {
+                let others = TVFocusEngine.shared.frames(in: scroll)
                 to.y = FocusGeometry.offset(showing: item.minY...item.maxY, margin: 180, from: to.y, viewport: clip.bounds.height,
-                                            content: range.minY...(range.maxY + clip.bounds.height))
+                                            content: range.minY...(range.maxY + clip.bounds.height),
+                                            isFirst: !others.contains { $0.maxY <= item.minY },
+                                            isLast: !others.contains { $0.minY >= item.maxY })
             }
             self.scroll(scroll, to: to)
         }

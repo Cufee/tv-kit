@@ -72,6 +72,7 @@ struct ActivePage<Content: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .opacity(isShowing ? 1 : 0)
             .environment(\.tvFocusActive, isActive && isShowing)
+            .transformPreference(TabBarHiddenKey.self) { if !isShowing { $0 = false } }
             .accessibilityHidden(!isShowing)
     }
 }
