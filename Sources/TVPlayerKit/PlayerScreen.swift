@@ -163,14 +163,14 @@ private struct PlayerEvents: ViewModifier {
             // Subtitles move up out of the way of the controls and the Up Next card.
             .onChange(of: model.showsHUD || model.mode == .upNextVisible, initial: true) { _, raised in
                 engine.setSubtitlesRaised(raised)
-                #if os(macOS)
-                // The pause that raised the controls can land first, and the paused frame then keeps the old place.
-                Task {
-                    try? await Task.sleep(for: .milliseconds(150))
-                    if engine.isPaused { engine.redrawSubtitles() }
-                }
-                #endif
             }
+            #if os(macOS)
+            // The pause that raised the controls can land first, and the paused frame then keeps the old place.
+            .task(id: model.showsHUD || model.mode == .upNextVisible) {
+                try? await Task.sleep(for: .milliseconds(150))
+                if !Task.isCancelled, engine.isPaused { engine.redrawSubtitles() }
+            }
+            #endif
             .onChange(of: session.isStartingStream) { _, starting in
                 model.startingStreamChanged(starting)
             }
