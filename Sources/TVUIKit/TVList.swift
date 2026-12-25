@@ -7,7 +7,8 @@ public struct TVList<Content: View>: View {
     let style: TVListStyle
     let content: Content
     #if os(macOS)
-    @State private var isScrolled = false
+    @State private var fades = Fades()
+    private struct Fades: Equatable { var top = false, bottom = false }
     #endif
 
     /// - Parameter title: Shown above the list, for a page opened from another. Rows fade out under it.
@@ -36,19 +37,6 @@ public struct TVList<Content: View>: View {
                     .frame(height: 67)
                     .accessibilityAddTraits(.isHeader)
                 list
-                    .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 1 } action: { isScrolled = $1 }
-                    .mask {
-                        VStack(spacing: 0) {
-                            LinearGradient(colors: [.black.opacity(isScrolled ? 0 : 1), .black], startPoint: .top, endPoint: .bottom)
-                                .frame(height: 83)
-                                // The first row grows past the top when focused.
-                                .padding(.top, isScrolled ? 0 : -40)
-                            Rectangle()
-                        }
-                        .padding(.horizontal, -80)
-                        .padding(.bottom, -80)
-                        .animation(.easeOut(duration: 0.2), value: isScrolled)
-                    }
             }
             .padding(.top, 55)
         } else {
@@ -73,6 +61,25 @@ public struct TVList<Content: View>: View {
         .scrollIndicators(.never)
         // Focused rows grow past the edges.
         .scrollClipDisabled()
+        .onScrollGeometryChange(for: Fades.self) { [style, title] scroll in
+            guard style == .plain else { return Fades() }
+            let past = scroll.contentSize.height + scroll.contentInsets.bottom - scroll.contentOffset.y - scroll.containerSize.height
+            return Fades(top: title != nil && scroll.contentOffset.y + scroll.contentInsets.top > 1, bottom: past > 1)
+        } action: { fades = $1 }
+        .mask {
+            // Out to the edges of the screen, except under a title. Focused rows grow past the list.
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.black.opacity(fades.top ? 0 : 1), .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 83)
+                    .padding(.top, fades.top ? 0 : title == nil ? -500 : -40)
+                Rectangle()
+                LinearGradient(colors: [.black, .black.opacity(fades.bottom ? 0 : 1)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 83)
+            }
+            .padding(.horizontal, -80)
+            .padding(.bottom, -TVStyle.safeArea.bottom)
+            .animation(.easeOut(duration: 0.2), value: fades)
+        }
         .tvButtonStyle(RowStyle())
         .toggleStyle(SwitchStyle())
         .labeledContentStyle(ValueStyle())
@@ -280,7 +287,7 @@ private struct ValueStyle: LabeledContentStyle {
         HStack(spacing: 20) {
             configuration.label
             Spacer(minLength: 0)
-            configuration.content.opacity(0.6)
+            configuration.content.opacity(0.55)
         }
         .lineLimit(1)
         .accessibilityElement(children: .combine)

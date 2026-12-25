@@ -250,7 +250,7 @@ private struct SearchField: ViewModifier {
         VStack(spacing: 0) {
             HStack(spacing: 40) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 49, weight: .bold))
+                    .font(.system(size: 57, weight: .bold))
                     .foregroundStyle(.white.opacity(0.5))
                     .frame(width: 56)
                 Text(text.isEmpty ? prompt : text)
@@ -268,12 +268,14 @@ private struct SearchField: ViewModifier {
 
             KeyRow(keys: layout.keys, showsLayoutKey: true, pitch: layout == .symbols ? 46 : 54, text: $text, layout: $layout, firstKey: $firstKeyHasFocus)
                 .frame(maxWidth: .infinity)
+                .tvFocusSection()
                 .padding(.top, 34.5)
             if suggestions.isEmpty {
                 Rectangle().fill(.white.opacity(0.3))
                     .frame(height: 1)
                     .padding(.horizontal, TVStyle.edge)
                     .padding(.top, 46)
+                    .padding(.bottom, 28)
             } else {
                 ScrollView(.horizontal) {
                     HStack(spacing: 20) {
@@ -371,7 +373,7 @@ private struct KeyRow: View {
                 .padding(.leading, showsLayoutKey ? 0 : -14.5)
             ForEach(keys, id: \.self) { key in
                 if key == keys.first {
-                    CharacterKey(key: key, width: pitch) { text.append(key) }.tvFocused(firstKey).tvDefaultFocus()
+                    CharacterKey(key: key, width: pitch) { text.append(key) }.tvFocused(firstKey).tvDefaultFocus().tvSectionEntry(showsLayoutKey)
                 } else {
                     CharacterKey(key: key, width: pitch) { text.append(key) }
                 }

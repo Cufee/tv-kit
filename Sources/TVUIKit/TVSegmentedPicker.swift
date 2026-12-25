@@ -71,7 +71,7 @@ private struct SegmentStyle: ButtonStyle {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .scaleEffect(isFocused ? 1.04 : 1)
             .background {
-                Capsule().fill(.white.opacity(isFocused ? 1 : isSelected ? 0.2 : 0))
+                Capsule().fill(isFocused ? Color(white: 0.91) : .white.opacity(isSelected ? 0.2 : 0))
                     .padding(.horizontal, isFocused ? 5 : 9)
                     .padding(.vertical, isFocused ? 5 : 9)
                     .shadow(color: .black.opacity(isFocused ? 0.3 : 0), radius: 16, y: 8)
