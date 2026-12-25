@@ -5,6 +5,8 @@ public struct TVMenuAction: Identifiable {
     public let title: String
     public let systemImage: String?
     public let isChecked: Bool
+    /// One of a set of which one is checked: its title lines up with the checked one's.
+    public let isOption: Bool
     public let isDestructive: Bool
     public let accessibilityHint: String?
     /// A submenu's rows. Selecting this one opens them.
@@ -13,9 +15,10 @@ public struct TVMenuAction: Identifiable {
 
     public var id: String { title }
 
-    public init(title: String, systemImage: String? = nil, isChecked: Bool = false, isDestructive: Bool = false,
+    public init(title: String, systemImage: String? = nil, isChecked: Bool = false, isOption: Bool = false, isDestructive: Bool = false,
                 accessibilityHint: String? = nil, action: @escaping () -> Void) {
         (self.title, self.systemImage, self.isChecked, self.isDestructive) = (title, systemImage, isChecked, isDestructive)
+        self.isOption = isOption
         self.accessibilityHint = accessibilityHint
         self.action = action
         children = []
@@ -23,7 +26,7 @@ public struct TVMenuAction: Identifiable {
 
     public init(title: String, systemImage: String? = nil, children: [TVMenuAction]) {
         (self.title, self.systemImage, self.children) = (title, systemImage, children)
-        (isChecked, isDestructive, accessibilityHint, action) = (false, false, nil, {})
+        (isChecked, isOption, isDestructive, accessibilityHint, action) = (false, false, false, nil, {})
     }
 }
 

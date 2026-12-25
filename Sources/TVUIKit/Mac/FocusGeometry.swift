@@ -37,6 +37,18 @@ enum FocusGeometry {
         }
     }
 
+    /// A section that runs behind `origin`, such as artwork under the tab bar, counts from past it.
+    static func part(of section: CGRect, past origin: CGRect, _ direction: MoveCommandDirection) -> CGRect {
+        guard section.contains(CGPoint(x: origin.midX, y: origin.midY)) else { return section }
+        return switch direction {
+        case .down where section.maxY > origin.maxY: section.divided(atDistance: origin.maxY - section.minY, from: .minYEdge).remainder
+        case .up where section.minY < origin.minY: section.divided(atDistance: origin.minY - section.minY, from: .minYEdge).slice
+        case .right where section.maxX > origin.maxX: section.divided(atDistance: origin.maxX - section.minX, from: .minXEdge).remainder
+        case .left where section.minX < origin.minX: section.divided(atDistance: origin.minX - section.minX, from: .minXEdge).slice
+        default: section
+        }
+    }
+
     /// The index of the best target in `direction`, if any is that way.
     static func best(from origin: CGRect, _ direction: MoveCommandDirection, among targets: [CGRect]) -> Int? {
         targets.indices

@@ -15,6 +15,7 @@ final class FocusScroller: NSObject {
     /// The page with focus rests away from its top, or is heading there.
     private(set) var isPageScrolled = false
     @ObservationIgnored private weak var page: NSScrollView?
+    @ObservationIgnored private var revealed: (control: FocusControl, time: CFTimeInterval)?
 
     private final class Motion {
         weak var scroll: NSScrollView?
@@ -100,8 +101,24 @@ final class FocusScroller: NSObject {
 
     /// Scrolls every scroll view around `control` so it shows with room for its lift.
     func reveal(_ control: FocusControl) {
+        revealed = (control, CACurrentMediaTime())
+        show(control)
+    }
+
+    /// Lazy stacks only estimate their size until rows are built, so where the page ends can still move.
+    @objc private func contentResized() {
+        guard let (control, time) = revealed, control.isFocused, CACurrentMediaTime() - time < 1 else { return }
+        show(control)
+    }
+
+    private func show(_ control: FocusControl) {
         guard let anchor = control.anchor else { return }
         for scroll in TVFocusEngine.scrolls(around: anchor) {
+            if let content = scroll.documentView {
+                NotificationCenter.default.removeObserver(self, name: NSView.frameDidChangeNotification, object: content)
+                NotificationCenter.default.addObserver(self, selector: #selector(contentResized),
+                                                       name: NSView.frameDidChangeNotification, object: content)
+            }
             let clip = scroll.contentView
             let item = clip.convert(anchor.bounds, from: anchor)
             let range = range(of: scroll)
@@ -121,9 +138,11 @@ final class FocusScroller: NSObject {
         if control.isNavigation {
             isPageScrolled = false
         } else {
-            // tvOS follows only a scroll view as wide as the page, not a list beside something else.
+            // tvOS follows only a scroll view that fills the top of the screen, not a list beside or under
+            // something else.
             page = TVFocusEngine.scrolls(around: anchor).last {
-                range(of: $0).height > 0 && $0.frame.width > 0.9 * ($0.window?.frame.width ?? 0)
+                let frame = TVFocusEngine.frame(of: $0)
+                return range(of: $0).height > 0 && frame.minY < 1 && frame.width > 0.9 * ($0.window?.frame.width ?? 0)
             }
             isPageScrolled = page.map { target(of: $0).y > range(of: $0).minY + 1 } ?? false
         }
@@ -150,7 +169,11 @@ final class FocusScroller: NSObject {
             guard let scroll = motion.scroll else { motions[id] = nil; continue }
             let now = scroll.contentView.bounds.origin
             // Something else scrolled it, such as the page itself: that wins.
-            guard abs(now.x - motion.position.x) < 2, abs(now.y - motion.position.y) < 2 else { motions[id] = nil; continue }
+            guard abs(now.x - motion.position.x) < 2, abs(now.y - motion.position.y) < 2 else {
+                motions[id] = nil
+                revealed = nil
+                continue
+            }
             motion.position.x = Self.spring(motion.position.x, to: motion.target.x, &motion.velocity.dx, dt)
             motion.position.y = Self.spring(motion.position.y, to: motion.target.y, &motion.velocity.dy, dt)
             if abs(motion.position.x - motion.target.x) < 0.5, abs(motion.position.y - motion.target.y) < 0.5 {

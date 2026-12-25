@@ -253,7 +253,7 @@ private struct TVOpenMenu: View {
             let right = source.maxX + 19
             return CGPoint(x: right + size.width > screen.width - 40 ? source.minX - 19 - size.width : right, y: source.minY)
         }
-        return CGPoint(x: source.midX > screen.width / 2 ? source.maxX - size.width : source.minX, y: source.midY)
+        return CGPoint(x: source.midX > screen.width / 2 ? source.maxX - size.width : source.minX, y: source.maxY + 10)
     }
 }
 
@@ -294,7 +294,7 @@ private struct TVMenuPanel: View {
             ForEach(actions) { action in
                 Button { choose(action) } label: { TVMenuRowLabel(action: action) }
                     .accessibilityHint(action.accessibilityHint ?? "")
-                    .tvButtonStyle(TVMenuRowStyle(isOpen: action.id == opened))
+                    .tvButtonStyle(TVMenuRowStyle(isOpen: action.id == opened, isDestructive: action.isDestructive))
                     .tvDefaultFocus(action.isChecked)
             }
         }
@@ -312,21 +312,26 @@ private struct TVMenuRowLabel: View {
             if let symbol = action.isChecked ? "checkmark" : action.systemImage {
                 Image(systemName: symbol).font(.tv(.body)).frame(width: 43).padding(.leading, -9)
             }
-            Text(action.title).lineLimit(2).multilineTextAlignment(.leading)
+            Text(action.title).padding(.leading, action.isOption && !action.isChecked ? 46 : 0).lineLimit(2).multilineTextAlignment(.leading)
             Spacer(minLength: 0)
             if !action.children.isEmpty { Image(systemName: "chevron.right").font(.system(size: 22, weight: .semibold)) }
         }
-        .foregroundStyle(action.isDestructive ? Color.red : isFocused ? .black : .white)
+        .foregroundStyle(isFocused ? action.isDestructive ? .white : .black : action.isDestructive ? .tvDestructive : .white)
     }
 }
 
 private struct TVMenuRowStyle: ButtonStyle {
     let isOpen: Bool
-    func makeBody(configuration: Configuration) -> some View { Row(label: configuration.label, isOpen: isOpen) }
+    let isDestructive: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        Row(label: configuration.label, isOpen: isOpen, isDestructive: isDestructive)
+    }
 
     private struct Row<Label: View>: View {
         let label: Label
         let isOpen: Bool
+        let isDestructive: Bool
         @TVControlFocus private var isFocused
 
         var body: some View {
@@ -336,7 +341,7 @@ private struct TVMenuRowStyle: ButtonStyle {
                 .padding(.vertical, 15.5)
                 .frame(minHeight: 66)
                 .background {
-                    RoundedRectangle(cornerRadius: 37, style: .continuous).fill(.white).opacity(isFocused ? 1 : isOpen ? 0.12 : 0)
+                    RoundedRectangle(cornerRadius: 37, style: .continuous).fill(isDestructive ? .tvDestructive : .white).opacity(isFocused ? 1 : isOpen ? 0.12 : 0)
                         .padding(isFocused ? -4 : 0)
                         .shadow(color: .black.opacity(isFocused ? 0.35 : 0), radius: 12, y: 8)
                 }
@@ -346,8 +351,12 @@ private struct TVMenuRowStyle: ButtonStyle {
     }
 }
 
-/// tvOS's confirmation dialog, under a centred title, or its alert, under a leading one. Two buttons sit side
-/// by side.
+private extension Color {
+    static let tvDestructive = Color(red: 1, green: 0.26, blue: 0.275)
+}
+
+/// tvOS's confirmation dialog or alert. The title is centred only when it is all a dialog says. Two buttons sit
+/// side by side.
 struct TVDialog: View {
     let title: String
     let message: String?
@@ -358,15 +367,16 @@ struct TVDialog: View {
     var body: some View {
         ZStack {
             Color.black.opacity(0.5).ignoresSafeArea()
-            VStack(alignment: isAlert ? .leading : .center, spacing: 14) {
-                VStack(alignment: isAlert ? .leading : .center, spacing: 14) {
+            let isLeading = isAlert || message != nil
+            VStack(alignment: isLeading ? .leading : .center, spacing: 14) {
+                VStack(alignment: isLeading ? .leading : .center, spacing: 14) {
                     // Without a message the title is one.
                     Text(title).font(message == nil ? .tv(.body) : .tv(.callout, weight: .bold)).foregroundStyle(.white)
                     if let message {
                         Text(message).font(.tv(.caption1)).foregroundStyle(TVStyle.textSecondary)
                     }
                 }
-                .multilineTextAlignment(isAlert ? .leading : .center)
+                .multilineTextAlignment(isLeading ? .leading : .center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 17)
                 .padding(.bottom, 24)
@@ -390,7 +400,7 @@ private struct TVDialogButtonLabel: View {
     let action: TVMenuAction
     @TVControlFocus private var isFocused
     var body: some View {
-        Text(action.title).foregroundStyle(action.isDestructive ? Color.red : isFocused ? .black : .white)
+        Text(action.title).foregroundStyle(isFocused ? action.isDestructive ? .white : .black : action.isDestructive ? .tvDestructive : .white)
     }
 }
 
@@ -409,7 +419,7 @@ private struct TVDialogButtonStyle: ButtonStyle {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
                 .frame(height: 66)
-                .background(Capsule().fill(isFocused ? .white : isDestructive ? .red.opacity(0.2) : .white.opacity(0.1)).padding(isFocused ? -4 : 0))
+                .background(Capsule().fill(isDestructive ? .tvDestructive.opacity(isFocused ? 1 : 0.15) : .white.opacity(isFocused ? 1 : 0.06)).padding(isFocused ? -4 : 0))
                 .shadow(color: .black.opacity(isFocused ? 0.35 : 0), radius: 16, y: 10)
                 .animation(TVStyle.focusSpring, value: isFocused)
         }

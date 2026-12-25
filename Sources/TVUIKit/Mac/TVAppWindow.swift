@@ -64,7 +64,14 @@ public final class TVAppWindow: NSObject {
         let frame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)
         window = Window(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         super.init()
-        window.contentView = NSHostingView(rootView: Root(state: state, content: content))
+        let root = NSHostingView(rootView: Root(state: state, content: content))
+        root.sizingOptions = []
+        root.autoresizingMask = [.width, .height]
+        // The display sets the size: as the content view itself, a hosting view widens the window to its
+        // pages' least size.
+        window.contentView = NSView(frame: frame)
+        root.frame = window.contentLayoutRect
+        window.contentView?.addSubview(root)
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.hasShadow = false

@@ -385,7 +385,8 @@ public final class TVFocusEngine {
                     if let i = groups.firstIndex(where: { $0.section === child }) {
                         groups[i].members.append(control)
                     } else {
-                        groups.append((child.frame.isNull ? control.frame : child.frame, [control], child))
+                        let frame = child.frame.isNull ? control.frame : child.frame
+                        groups.append((FocusGeometry.part(of: frame, past: current.frame, direction), [control], child))
                     }
                 } else {
                     groups.append((control.frame, [control], nil))
@@ -423,6 +424,7 @@ public final class TVFocusEngine {
         isReturning = false
         returnTarget = nil
         unready = nil
+        if let anchor = control.anchor { control.frame = settledFrame(of: anchor) }
         focused = control
         control.isFocused = true
         previous?.isFocused = false
@@ -503,12 +505,15 @@ public final class TVFocusEngine {
             focus(back)
             return
         }
-        // Gone from a page that is still showing: the nearest control. Anything else is a new page.
-        if let focused, controls[ObjectIdentifier(focused)] == nil, focused.layer == layer, !awaitsDefault,
-           case let page = all.filter({ $0.isNavigation == focused.isNavigation }),
-           let i = FocusGeometry.entry(from: focused.frame, .down, among: page.map(\.frame)) {
-            focus(page[i])
-            return
+        // Gone from a page that is still showing: what took its place, such as the first card of a row that
+        // replaced its loading placeholder. Anything else is a new page.
+        if let focused, controls[ObjectIdentifier(focused)] == nil, focused.layer == layer, !awaitsDefault {
+            let place = focused.frame.origin
+            func distance(_ control: FocusControl) -> CGFloat { hypot(control.frame.minX - place.x, control.frame.minY - place.y) }
+            if let next = all.filter({ $0.isNavigation == focused.isNavigation }).min(by: { distance($0) < distance($1) }) {
+                focus(next)
+                return
+            }
         }
         awaitsDefault = true
         if let first = entry(in: all) { focus(first) } else { loseFocus() }

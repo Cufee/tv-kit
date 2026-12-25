@@ -19,6 +19,22 @@ public enum TVTextStyle: CaseIterable, Sendable {
         }
     }
 
+    #if os(macOS)
+    /// From one line to the next, as Apple's tvOS type table gives it.
+    fileprivate var leading: CGFloat {
+        switch self {
+        case .title1: 96
+        case .title2: 66
+        case .title3: 56
+        case .headline: 46
+        case .callout: 38
+        case .body, .subtitle: 36
+        case .caption1: 32
+        case .caption2: 30
+        }
+    }
+    #endif
+
     #if os(tvOS)
     fileprivate var system: Font.TextStyle {
         switch self {
@@ -45,6 +61,17 @@ public extension Font {
         #else
         // Medium is tvOS's regular weight.
         return .system(size: style.size, weight: weight ?? .medium)
+        #endif
+    }
+}
+
+public extension View {
+    /// The room tvOS adds between lines of a text style. Text on the Mac needs it asked for.
+    func tvLineSpacing(_ style: TVTextStyle) -> some View {
+        #if os(tvOS)
+        self
+        #else
+        lineSpacing(max(0, style.leading - style.size * 1.1934))
         #endif
     }
 }

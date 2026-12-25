@@ -185,6 +185,7 @@ private struct SectionRows: View {
                 rows
                 section.footer
                     .font(.tv(.body))
+                    .tvLineSpacing(.body)
                     .foregroundStyle(.white)
                     .padding(.horizontal, RowMetrics.inset)
                     .padding(.vertical, 7)
