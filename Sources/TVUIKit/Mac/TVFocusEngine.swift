@@ -123,6 +123,11 @@ public final class TVFocusEngine {
     }
     /// Who took each button that is down, so its repeats and release go to the same place.
     private var pressOwners: [TVRemoteButton: UUID] = [:]
+    /// Presses still to be handled, one focus move at a time: a second move before SwiftUI has taken in the
+    /// first makes it pass focus back and forth forever.
+    private var waiting: [() -> Void] = []
+    /// The control SwiftUI was last told to focus, until it has.
+    private var settling: FocusControl?
     private var selectPress: (control: FocusControl, hold: Task<Void, Never>)?
 
     private(set) var focused: FocusControl?
@@ -139,6 +144,8 @@ public final class TVFocusEngine {
     private var awaitsDefault = true
     private var validateScheduled = false
     private var search: Search?
+    /// Where a search last found nothing, so that pressing on doesn't nudge the page every time.
+    private var deadEnd: (origin: Weak<FocusControl>, direction: MoveCommandDirection, content: CGSize)?
     let scroller = FocusScroller()
 
     private init() {}
@@ -176,6 +183,16 @@ public final class TVFocusEngine {
     // MARK: Presses
 
     public func press(_ button: TVRemoteButton, _ phase: TVRemotePhase) {
+        if phase == .repeated, !waiting.isEmpty { return }
+        waiting.append { [self] in handle(button, phase) }
+        handleWaiting()
+    }
+
+    private func handleWaiting() {
+        while settling == nil, !waiting.isEmpty { waiting.removeFirst()() }
+    }
+
+    private func handle(_ button: TVRemoteButton, _ phase: TVRemotePhase) {
         hasUserInput = true
         onPress?(button, phase)
         if phase == .down {
@@ -351,11 +368,15 @@ public final class TVFocusEngine {
             finish(search)
             return
         }
-        scroller.scroll(search.scroll, to: scroller.advance(search.start, in: search.scroll, search.direction, past: search.anchor))
+        let content = search.scroll.documentView?.frame.size ?? .zero
+        if deadEnd?.origin.value !== search.origin || deadEnd?.direction != search.direction || deadEnd?.content != content {
+            scroller.scroll(search.scroll, to: scroller.advance(search.start, in: search.scroll, search.direction, past: search.anchor))
+        }
         let pending = scroller.pendingOffset(of: search.scroll)
         search.idle = abs(pending.width) + abs(pending.height) < 20 ? search.idle + 1 : 0
         // Arrived: a row coming into view may still be laying out.
         if search.idle > 4 || CACurrentMediaTime() > search.deadline {
+            deadEnd = (Weak(search.origin), search.direction, content)
             endSearch(restoring: true)
             if step(search.direction, leavingScroll: true) { finish(search) }
             return
@@ -366,7 +387,8 @@ public final class TVFocusEngine {
     }
 
     private func finish(_ search: Search) {
-        for _ in 0..<search.queued { move(search.direction) }
+        waiting.insert(contentsOf: Array(repeating: { [self] in move(search.direction) }, count: search.queued), at: 0)
+        handleWaiting()
     }
 
     private func endSearch(restoring: Bool) {
@@ -477,13 +499,34 @@ public final class TVFocusEngine {
         control.actions.focusObservers.forEach { $0(true) }
         previous?.actions.focusObservers.forEach { $0(false) }
         // SwiftUI takes focus from the old control itself. Telling it too left a shared binding at nil.
-        if mirror { control.setSystemFocus(true) }
+        if mirror {
+            settle(on: control)
+            control.setSystemFocus(true)
+        }
         scroller.reveal(control, from: previous)
+    }
+
+    private func settle(on control: FocusControl) {
+        settling = control
+        // SwiftUI never focuses a control that goes away first.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [self] in
+            MainActor.assumeIsolated { didSettle(on: control) }
+        }
+    }
+
+    private func didSettle(on control: FocusControl) {
+        guard settling === control else { return }
+        settling = nil
+        handleWaiting()
     }
 
     /// SwiftUI moved its focus, because a view set its `@FocusState`: follow it.
     func adopt(_ control: FocusControl) {
-        guard control !== focused else { return }
+        guard control !== focused else {
+            // After the update that focused it.
+            DispatchQueue.main.async { [self] in MainActor.assumeIsolated { didSettle(on: control) } }
+            return
+        }
         guard isCandidate(control) else {
             unready = control
             return

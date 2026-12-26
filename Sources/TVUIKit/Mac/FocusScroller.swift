@@ -66,25 +66,19 @@ final class FocusScroller: NSObject {
         }
     }
 
-    /// `point` moved that way when hardly anything past `control` shows there: what follows it can only be
-    /// built once it does.
+    /// `point` moved that way until a good part of what follows `control` shows: a lazy stack builds a card
+    /// only once the card itself shows, which its row's title and spacing can keep out of view.
     func advance(_ point: CGPoint, in scroll: NSScrollView, _ direction: MoveCommandDirection, past control: NSView) -> CGPoint {
         let item = scroll.contentView.convert(control.bounds, from: control)
-        let shown = CGRect(origin: point, size: scroll.contentView.bounds.size)
-        let room = switch direction {
-        case .up: item.minY - shown.minY
-        case .down: shown.maxY - item.maxY
-        case .left: item.minX - shown.minX
-        default: shown.maxX - item.maxX
+        let size = scroll.contentView.bounds.size, ahead: CGFloat = 240
+        var to = point
+        switch direction {
+        case .up: to.y = min(to.y, item.minY - ahead)
+        case .down: to.y = max(to.y, item.maxY + ahead - size.height)
+        case .left: to.x = min(to.x, item.minX - ahead)
+        default: to.x = max(to.x, item.maxX + ahead - size.width)
         }
-        guard room < 60 else { return point }
-        let more = 180 - room
-        return switch direction {
-        case .up: clamp(CGPoint(x: point.x, y: point.y - more), in: scroll)
-        case .down: clamp(CGPoint(x: point.x, y: point.y + more), in: scroll)
-        case .left: clamp(CGPoint(x: point.x - more, y: point.y), in: scroll)
-        default: clamp(CGPoint(x: point.x + more, y: point.y), in: scroll)
-        }
+        return clamp(to, in: scroll)
     }
 
     private func clamp(_ point: CGPoint, in scroll: NSScrollView) -> CGPoint {
