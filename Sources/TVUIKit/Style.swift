@@ -112,17 +112,39 @@ public struct TVArtworkProvider: Equatable, Sendable {
 }
 
 public extension View {
-    /// tvOS's Liquid Glass, or none while `isShown` is false. The Mac's lets more of the page through, so
-    /// there the page behind it is darkened first. A dark tint would only make it lighter.
+    /// tvOS's Liquid Glass, or none while `isShown` is false.
     func tvGlass(in shape: some Shape, isShown: Bool = true) -> some View {
-        let glass = glassEffect(isShown ? .regular : .identity, in: shape)
         #if os(tvOS)
-        return glass
+        return glassEffect(isShown ? .regular : .identity, in: shape)
         #else
-        return glass.background(shape.fill(.black.opacity(isShown ? 0.65 : 0)))
+        // The Mac's own glass changes with the macOS version, the Liquid Glass setting and the window's focus, up to
+        // solid black over video. This material doesn't, and with these shades looks like tvOS's glass, which
+        // is darker in panels.
+        return background(GlassShade(shape: shape, isPanel: true).fill(.black.opacity(isShown ? 0.2 : 0)))
+            .background(GlassShade(shape: shape, isPanel: false).fill(.white.opacity(isShown ? 0.04 : 0)))
+            .background(shape.fill(.ultraThinMaterial).opacity(isShown ? 1 : 0))
+            .overlay {
+                // Only the inner half of the line shows.
+                shape.stroke(.linearGradient(colors: [.white.opacity(0.18), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom), lineWidth: 5)
+                    .clipShape(shape)
+                    .opacity(isShown ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
         #endif
     }
 }
+
+#if os(macOS)
+/// `shape` at the heights that take this shade, nothing at others. tvOS's glass turns darker between 80 and 96 pt.
+private struct GlassShade<Base: Shape>: Shape {
+    let shape: Base
+    let isPanel: Bool
+
+    func path(in rect: CGRect) -> Path {
+        (rect.height > 88) == isPanel ? shape.path(in: rect) : Path()
+    }
+}
+#endif
 
 extension EnvironmentValues {
     @Entry public var tvArtwork: TVArtworkProvider? = nil
