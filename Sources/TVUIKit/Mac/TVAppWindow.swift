@@ -28,6 +28,9 @@ public final class TVAppWindow: NSObject {
     private final class Window: NSWindow {
         override var canBecomeKey: Bool { true }
         override var canBecomeMain: Bool { true }
+        // Always key: SwiftUI reports no focus in a window that isn't, though it still moves it.
+        override var isKeyWindow: Bool { true }
+        override func resignKey() {}
     }
 
     private struct Root<Content: View>: View {

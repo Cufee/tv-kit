@@ -61,12 +61,6 @@ final class FocusControl {
     }
 }
 
-/// A binding that follows focus. One around several controls doesn't change as focus moves among them.
-struct FocusChange {
-    let id: UUID
-    let notify: (Bool) -> Void
-}
-
 /// What the modifiers around a control ask of it, handed down through the environment.
 struct ControlActions {
     var playPause: (() -> Void)?
@@ -80,7 +74,6 @@ struct ControlActions {
     /// Over the top of the page and scrolling away with it, as the search keyboard is.
     var isPageHeader = false
     var isSectionEntry = false
-    var focusObservers: [FocusChange] = []
 }
 
 @MainActor
@@ -138,10 +131,6 @@ public final class TVFocusEngine {
     /// Counts the times SwiftUI was told to focus a control; nil once it has.
     private var settling: Int?
     private var settles = 0
-    /// Whether SwiftUI moves its own focus, and with it the bindings around the control.
-    var isMirrored: Bool { focused?.anchor?.window?.isKeyWindow ?? false }
-    /// SwiftUI answers when told to focus a control. It doesn't while the window isn't key.
-    private var isAnswered = true
     private var selectPress: (control: FocusControl, hold: Task<Void, Never>)?
 
     private(set) var focused: FocusControl?
@@ -514,11 +503,8 @@ public final class TVFocusEngine {
         previous?.isFocused = false
         for section in control.sections { section.lastFocused = control }
         Self.log.info("focus \(String(describing: control.frame), privacy: .public) layer \(control.layer)")
-        // The new control first, so a binding both share goes straight from one value to the other.
-        let gained = control.actions.focusObservers, lost = previous?.actions.focusObservers ?? []
-        for change in gained where !lost.contains(where: { $0.id == change.id }) { change.notify(true) }
-        for change in lost where !gained.contains(where: { $0.id == change.id }) { change.notify(false) }
-        // SwiftUI takes focus from the old control itself. Telling it too left a shared binding at nil.
+        // Nothing else is set: SwiftUI takes focus from the old control and updates the bindings around both
+        // itself. A second request in the same update makes it pass focus back and forth forever.
         if mirror {
             if !control.hasSystemFocus {
                 control.echoDeadline = CACurrentMediaTime() + 2
@@ -533,15 +519,20 @@ public final class TVFocusEngine {
         settles += 1
         let settle = settles
         settling = settle
-        after(isAnswered ? 0.3 : 0.03) { [self] in
+        // It always answers, unless the control goes away first.
+        after(1) { [self] in
             guard settling == settle else { return }
-            // After a stall this can run before the update that focuses the control: let that through first.
-            after(0.05) { [self] in
-                guard settling == settle else { return }
-                isAnswered = false
-                didSettle()
-            }
+            // After a stall this can run before the update that focuses the control.
+            afterUpdate { [self] in if settling == settle { didSettle() } }
         }
+    }
+
+    /// Runs `action` once SwiftUI has taken in what has changed so far, which it does as the run loop goes idle.
+    private func afterUpdate(_ action: @escaping @MainActor () -> Void) {
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, .max) { _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { action() } }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
     }
 
     private func didSettle() {
@@ -557,7 +548,6 @@ public final class TVFocusEngine {
     func adopt(_ control: FocusControl) {
         let isEcho = CACurrentMediaTime() < control.echoDeadline
         control.echoDeadline = 0
-        if isEcho { isAnswered = true }
         guard control !== focused else {
             guard let settle = settling else { return }
             // After the update that focused it.
@@ -692,7 +682,7 @@ public final class TVFocusEngine {
         lostLayer = previous.layer
         focused = nil
         previous.isFocused = false
-        previous.actions.focusObservers.forEach { $0.notify(false) }
+        previous.setSystemFocus(false)
     }
 }
 
