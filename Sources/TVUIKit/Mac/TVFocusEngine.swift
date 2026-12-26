@@ -127,8 +127,8 @@ public final class TVFocusEngine {
     }
     /// Who took each button that is down, so its repeats and release go to the same place.
     private var pressOwners: [TVRemoteButton: UUID] = [:]
-    /// The buttons held right now. A release may still be waiting when a long press is due.
-    public private(set) var heldButtons: Set<TVRemoteButton> = []
+    /// The buttons that are down, including those whose press is still waiting.
+    private var heldButtons: Set<TVRemoteButton> = []
     /// Presses still to be handled, one focus move at a time: a second move before SwiftUI has taken in the
     /// first makes it pass focus back and forth forever.
     private var waiting: [() -> Void] = []
@@ -206,6 +206,17 @@ public final class TVFocusEngine {
         handleWaiting()
     }
 
+    /// Whether `button` stays down long enough for a long press. After a stall the time can be up before a
+    /// release that came long ago is handled, so those go first.
+    public func isLongPress(_ button: TVRemoteButton) async -> Bool {
+        try? await Task.sleep(for: .milliseconds(500))
+        while !Task.isCancelled,
+              !waiting.isEmpty || NSApp.nextEvent(matching: .keyUp, until: nil, inMode: .default, dequeue: false) != nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return !Task.isCancelled && heldButtons.contains(button)
+    }
+
     private func handleWaiting() {
         while settling == nil, !waiting.isEmpty { waiting.removeFirst()() }
     }
@@ -251,8 +262,7 @@ public final class TVFocusEngine {
         case (.select, .down):
             guard let control = focused else { return }
             selectPress = (control, Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(500))
-                guard let self, !Task.isCancelled, self.heldButtons.contains(.select), self.longPress(control) else { return }
+                guard let self, await self.isLongPress(.select), self.longPress(control) else { return }
                 self.selectPress = nil
             })
         case (.select, .up):

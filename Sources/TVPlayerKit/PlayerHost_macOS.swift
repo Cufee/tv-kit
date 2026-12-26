@@ -57,8 +57,7 @@ struct PlayerHostView<Overlay: View>: View {
                 hold.isScanning = false
                 hold.timer?.cancel()
                 hold.timer = Task { [hold] in
-                    try? await Task.sleep(for: .milliseconds(500))
-                    guard !Task.isCancelled, TVFocusEngine.shared.heldButtons.contains(button) else { return }
+                    guard await TVFocusEngine.shared.isLongPress(button) else { return }
                     hold.isScanning = true
                     onCommand(.scanBegin(direction: forward ? 1 : -1))
                 }
