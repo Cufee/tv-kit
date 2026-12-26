@@ -31,6 +31,10 @@ final class FocusControl {
     fileprivate(set) var isFocused = false
     /// Set while its menu is open.
     var inMenu: CardInMenu?
+    /// Its value in SwiftUI's own focus state. A lazy row keeps the views it scrolls away, and SwiftUI ignores
+    /// requests for the value such a view had, so it gets a new one each time it comes back.
+    fileprivate(set) var systemID = UUID()
+    @ObservationIgnored fileprivate var wasRemoved = false
 
     @ObservationIgnored var layer = 0
     @ObservationIgnored var isActive = true
@@ -123,19 +127,20 @@ public final class TVFocusEngine {
     }
     /// Who took each button that is down, so its repeats and release go to the same place.
     private var pressOwners: [TVRemoteButton: UUID] = [:]
-    /// Presses still to be handled, one focus move at a time: a second move before SwiftUI has taken in the
-    /// first makes it pass focus back and forth forever.
+    /// Presses still to be handled. Each waits for the views to take in the move before it, but not for long.
     private var waiting: [() -> Void] = []
-    /// Counts the times SwiftUI was told to focus a control; nil once it has.
-    private var settling: Int?
-    private var settles = 0
+    private var holdsPresses = false
+    /// What SwiftUI was last asked to focus, until it has. It gets one request at a time: a second before it has
+    /// taken in the first makes it pass focus back and forth forever.
+    private var requested: FocusControl?
+    private var requests = 0
     private var selectPress: (control: FocusControl, hold: Task<Void, Never>)?
 
     private(set) var focused: FocusControl?
     /// Asks SwiftUI to move its own focus, or to drop it.
-    var setSystemFocus: (ObjectIdentifier?) -> Void = { _ in }
+    var setSystemFocus: (UUID?) -> Void = { _ in }
     /// The control SwiftUI has focused.
-    private var systemFocused: ObjectIdentifier?
+    private var systemFocused: UUID?
     /// The layer focus was on when a page there ran out of controls.
     private var lostLayer = 0
     /// Controls that had focus, newest last, for returning to the one that opened a page or a cover.
@@ -160,12 +165,14 @@ public final class TVFocusEngine {
     func register(_ control: FocusControl) {
         arrivals += 1
         control.arrival = arrivals
+        if control.wasRemoved { control.systemID = UUID() }
         controls[ObjectIdentifier(control)] = control
-        if systemFocused == ObjectIdentifier(control) { adopt(control) }
+        if systemFocused == control.systemID { adopt(control) }
         scheduleValidate()
     }
 
     func unregister(_ control: FocusControl) {
+        control.wasRemoved = true
         controls[ObjectIdentifier(control)] = nil
         scheduleValidate()
     }
@@ -195,7 +202,7 @@ public final class TVFocusEngine {
     }
 
     private func handleWaiting() {
-        while settling == nil, !waiting.isEmpty { waiting.removeFirst()() }
+        while !holdsPresses, !waiting.isEmpty { waiting.removeFirst()() }
     }
 
     private func handle(_ button: TVRemoteButton, _ phase: TVRemotePhase) {
@@ -506,28 +513,32 @@ public final class TVFocusEngine {
         previous?.isFocused = false
         for section in control.sections { section.lastFocused = control }
         Self.log.info("focus \(String(describing: control.frame), privacy: .public) layer \(control.layer)")
-        // Nothing else is set: SwiftUI takes focus from the old control and updates the bindings around both
-        // itself. A second request in the same update makes it pass focus back and forth forever.
-        if mirror {
-            if systemFocused != ObjectIdentifier(control) {
-                control.echoDeadline = CACurrentMediaTime() + 2
-                settle()
-            }
-            setSystemFocus(ObjectIdentifier(control))
-        }
+        if mirror { mirrorFocus() }
         scroller.reveal(control, from: previous)
     }
 
-    private func settle() {
-        settles += 1
-        let settle = settles
-        settling = settle
-        // It always answers, unless the control goes away first.
-        after(1) { [self] in
-            guard settling == settle else { return }
-            // After a stall this can run before the update that focuses the control.
-            afterUpdate { [self] in if settling == settle { didSettle() } }
+    /// Moves SwiftUI's focus to the engine's, now or once it has answered the request before. Nothing else is set:
+    /// it takes focus from the old control and updates the bindings around both itself.
+    private func mirrorFocus() {
+        guard requested == nil, let control = focused else { return }
+        if systemFocused != control.systemID {
+            control.echoDeadline = CACurrentMediaTime() + 2
+            requested = control
+            requests += 1
+            let request = requests
+            holdsPresses = true
+            after(0.15) { [self] in
+                guard requests == request else { return }
+                holdsPresses = false
+                handleWaiting()
+            }
+            // It never answers when the control goes away first.
+            after(1) { [self] in
+                // After a stall this can run before the update that focuses the control.
+                afterUpdate { [self] in if requests == request, requested != nil { didSettle() } }
+            }
         }
+        setSystemFocus(control.systemID)
     }
 
     /// Runs `action` once SwiftUI has taken in what has changed so far, which it does as the run loop goes idle.
@@ -539,7 +550,10 @@ public final class TVFocusEngine {
     }
 
     private func didSettle() {
-        settling = nil
+        let control = requested
+        requested = nil
+        holdsPresses = false
+        if focused !== control { mirrorFocus() }
         handleWaiting()
     }
 
@@ -547,23 +561,22 @@ public final class TVFocusEngine {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { action() } }
     }
 
-    func systemFocusMoved(to id: ObjectIdentifier?) {
+    func systemFocusMoved(to id: UUID?) {
         systemFocused = id
-        if let control = id.flatMap({ controls[$0] }) { adopt(control) }
+        if let id, let control = controls.values.first(where: { $0.systemID == id }) { adopt(control) }
     }
 
     /// SwiftUI moved its focus, because a view set its `@FocusState`: follow it.
     private func adopt(_ control: FocusControl) {
         let isEcho = CACurrentMediaTime() < control.echoDeadline
         control.echoDeadline = 0
-        guard control !== focused else {
-            guard let settle = settling else { return }
+        if requested != nil, control === requested || control === focused {
             // After the update that focused it.
-            after(0) { [self] in if settling == settle { didSettle() } }
-            return
+            let request = requests
+            after(0) { [self] in if requests == request, requested != nil { didSettle() } }
         }
-        // Focus has moved on since, and SwiftUI has been told.
-        if isEcho { return }
+        // An echo's focus has moved on since.
+        guard control !== focused, !isEcho else { return }
         guard isCandidate(control) else {
             unready = control
             return
@@ -592,7 +605,7 @@ public final class TVFocusEngine {
                     focus(control, mirror: false)
                 } else {
                     validate()
-                    setSystemFocus(focused.map(ObjectIdentifier.init))
+                    setSystemFocus(focused?.systemID)
                 }
             }
         }

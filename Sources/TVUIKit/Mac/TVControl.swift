@@ -11,7 +11,7 @@ public extension EnvironmentValues {
 
 extension EnvironmentValues {
     @Entry var focusSection: FocusSection? = nil
-    @Entry var systemFocus = FocusState<ObjectIdentifier?>().projectedValue
+    @Entry var systemFocus = FocusState<UUID?>().projectedValue
     @Entry var controlActions = ControlActions()
     @Entry var focusScrollOffset: TVFocusScrollOffset? = nil
     @Entry var focusControl: FocusControl? = nil
@@ -59,7 +59,7 @@ struct TVControl<Label: View>: View {
             .zIndex(control.inMenu == nil ? 0 : 1)
             .focusable()
             .focusEffectDisabled()
-            .focused(systemFocus, equals: ObjectIdentifier(control))
+            .focused(systemFocus, equals: control.systemID)
             .background(ViewAnchor { control.anchor = $0 })
             .onAppear { TVFocusEngine.shared.register(control) }
             .onDisappear { TVFocusEngine.shared.unregister(control) }
@@ -86,7 +86,7 @@ struct TVControl<Label: View>: View {
 /// has been scrolled away and built again.
 struct SystemFocusHost<Content: View>: View {
     let content: Content
-    @FocusState private var focused: ObjectIdentifier?
+    @FocusState private var focused: UUID?
 
     var body: some View {
         content
@@ -96,12 +96,12 @@ struct SystemFocusHost<Content: View>: View {
 
     /// Apart, so that a focus move doesn't draw the whole page again.
     private struct Observer: View {
-        @FocusState.Binding var focused: ObjectIdentifier?
+        @FocusState.Binding var focused: UUID?
 
         var body: some View {
             Color.clear
                 .onAppear { TVFocusEngine.shared.setSystemFocus = { focused = $0 } }
-                .onChange(of: focused) { _, control in TVFocusEngine.shared.systemFocusMoved(to: control) }
+                .onChange(of: focused) { _, id in TVFocusEngine.shared.systemFocusMoved(to: id) }
         }
     }
 }
