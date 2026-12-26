@@ -426,6 +426,10 @@ public final class TVFocusEngine {
                 section.entry == nil || section.entry == direction || sections.contains { $0 === section }
             }
         }
+        // Artwork running behind the tab bar makes the page's section reach past it on every side.
+        if current.actions.isNavigation, direction != .down {
+            others = others.filter(\.actions.isNavigation)
+        }
         if let container {
             others = others.filter { $0.anchor?.isDescendant(of: container) ?? false }
         }
@@ -459,7 +463,7 @@ public final class TVFocusEngine {
                     groups.append((control.frame, [control], nil))
                 }
             }
-            // Up from the tab bar must not enter artwork that starts above it but has its buttons below.
+            // Not into a section that starts that way but has its controls elsewhere.
             groups.removeAll { !$0.members.contains { FocusGeometry.reaches($0.frame, past: current.frame, direction) } }
             if let i = FocusGeometry.best(from: current.frame, direction, among: groups.map(\.frame)) {
                 focus(member(of: groups[i].members, in: groups[i].section, from: current.frame, direction))
