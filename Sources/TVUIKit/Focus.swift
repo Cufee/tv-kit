@@ -144,7 +144,12 @@ public extension View {
         focused(binding)
         #else
         focused(binding)
-            .modifier(FocusObserver { if binding.wrappedValue != $0 { binding.wrappedValue = $0 } })
+            .modifier(FocusObserver { isFocused in
+                // Around several controls, true asks SwiftUI for the first of them, which fights the engine
+                // over the one it chose, forever. SwiftUI sets it itself.
+                if isFocused, TVFocusEngine.shared.isMirrored { return }
+                if binding.wrappedValue != isFocused { binding.wrappedValue = isFocused }
+            })
         #endif
     }
 }
@@ -176,8 +181,9 @@ private struct DefaultFocus<Value: Hashable>: ViewModifier {
 
 private struct FocusObserver: ViewModifier {
     let onChange: (Bool) -> Void
+    @State private var id = UUID()
     func body(content: Content) -> some View {
-        content.transformEnvironment(\.controlActions) { $0.focusObservers.append(onChange) }
+        content.transformEnvironment(\.controlActions) { $0.focusObservers.append(FocusChange(id: id, notify: onChange)) }
     }
 }
 #endif
