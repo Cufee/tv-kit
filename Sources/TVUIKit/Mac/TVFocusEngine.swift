@@ -127,13 +127,12 @@ public final class TVFocusEngine {
     }
     /// Who took each button that is down, so its repeats and release go to the same place.
     private var pressOwners: [TVRemoteButton: UUID] = [:]
-    /// Presses still to be handled. Each waits for the views to take in the move before it, but not for long.
+    /// Presses still to be handled, one focus move at a time: a second move before SwiftUI has taken in the
+    /// first makes it pass focus back and forth forever.
     private var waiting: [() -> Void] = []
-    private var holdsPresses = false
-    /// What SwiftUI was last asked to focus, until it has. It gets one request at a time: a second before it has
-    /// taken in the first makes it pass focus back and forth forever.
-    private var requested: FocusControl?
-    private var requests = 0
+    /// Counts the times SwiftUI was told to focus a control; nil once it has.
+    private var settling: Int?
+    private var settles = 0
     private var selectPress: (control: FocusControl, hold: Task<Void, Never>)?
 
     private(set) var focused: FocusControl?
@@ -165,7 +164,10 @@ public final class TVFocusEngine {
     func register(_ control: FocusControl) {
         arrivals += 1
         control.arrival = arrivals
-        if control.wasRemoved { control.systemID = UUID() }
+        if control.wasRemoved, systemFocused != control.systemID {
+            control.systemID = UUID()
+            if control === focused { after(0) { [self] in if focused === control { mirrorFocus() } } }
+        }
         controls[ObjectIdentifier(control)] = control
         if systemFocused == control.systemID { adopt(control) }
         scheduleValidate()
@@ -202,7 +204,7 @@ public final class TVFocusEngine {
     }
 
     private func handleWaiting() {
-        while !holdsPresses, !waiting.isEmpty { waiting.removeFirst()() }
+        while settling == nil, !waiting.isEmpty { waiting.removeFirst()() }
     }
 
     private func handle(_ button: TVRemoteButton, _ phase: TVRemotePhase) {
@@ -389,7 +391,8 @@ public final class TVFocusEngine {
         search.idle = scroller.showsAhead(of: search.anchor, in: search.scroll, search.direction) ? search.idle + 1 : 0
         // Arrived: a row coming into view may still be laying out.
         if search.idle > 4 || CACurrentMediaTime() > search.deadline {
-            let isAtEnd = search.idle > 4
+            // Out of time, but what is ahead shows: nothing more is coming there.
+            let isAtEnd = search.idle > 0
             if isAtEnd { deadEnd = (Weak(search.origin), search.direction, content) }
             endSearch(restoring: true)
             if isAtEnd, step(search.direction, leavingScroll: true) { finish(search) }
@@ -411,7 +414,8 @@ public final class TVFocusEngine {
         if restoring { scroller.scroll(search.scroll, to: search.start) }
     }
 
-    /// Moves focus to the best control that way among those built. False when there is none.
+    /// Moves focus to the best control that way among those built. False when there is none, or it is so far away
+    /// that others may still have to be built before it.
     @discardableResult
     private func step(_ direction: MoveCommandDirection, inside container: NSView? = nil, leavingScroll: Bool = false) -> Bool {
         let all = candidates
@@ -484,7 +488,7 @@ public final class TVFocusEngine {
     }
 
     /// Whether a lazy stack may still have to build something on the way to `next`, such as rows between a page's
-    /// grid and the controls at its top: there is room for it, and it isn't all on screen.
+    /// grid and the controls at its top: there is room for it, and `next` is off screen.
     private func mayHideUnbuilt(between current: FocusControl, and next: FocusControl, _ direction: MoveCommandDirection) -> Bool {
         guard FocusGeometry.gap(from: current.frame, to: next.frame, direction) > FocusScroller.ahead,
               let from = current.anchor, let to = next.anchor else { return false }
@@ -530,28 +534,28 @@ public final class TVFocusEngine {
         scroller.reveal(control, from: previous)
     }
 
-    /// Moves SwiftUI's focus to the engine's, now or once it has answered the request before. Nothing else is set:
-    /// it takes focus from the old control and updates the bindings around both itself.
+    /// Moves SwiftUI's focus to the engine's. Nothing else is set: it takes focus from the old control and updates
+    /// the bindings around both itself. A second request in the same update makes it pass focus back and forth
+    /// forever.
     private func mirrorFocus() {
-        guard requested == nil, let control = focused else { return }
+        guard let control = focused else { return }
         if systemFocused != control.systemID {
             control.echoDeadline = CACurrentMediaTime() + 2
-            requested = control
-            requests += 1
-            let request = requests
-            holdsPresses = true
-            after(0.15) { [self] in
-                guard requests == request else { return }
-                holdsPresses = false
-                handleWaiting()
-            }
-            // It never answers when the control goes away first.
-            after(1) { [self] in
-                // After a stall this can run before the update that focuses the control.
-                afterUpdate { [self] in if requests == request, requested != nil { didSettle() } }
-            }
+            settle()
         }
         setSystemFocus(control.systemID)
+    }
+
+    private func settle() {
+        settles += 1
+        let settle = settles
+        settling = settle
+        // It answers, unless the control goes away first.
+        after(0.3) { [self] in
+            guard settling == settle else { return }
+            // After a stall this can run before the update that focuses the control.
+            afterUpdate { [self] in if settling == settle { didSettle() } }
+        }
     }
 
     /// Runs `action` once SwiftUI has taken in what has changed so far, which it does as the run loop goes idle.
@@ -563,10 +567,7 @@ public final class TVFocusEngine {
     }
 
     private func didSettle() {
-        let control = requested
-        requested = nil
-        holdsPresses = false
-        if focused !== control { mirrorFocus() }
+        settling = nil
         handleWaiting()
     }
 
@@ -583,13 +584,14 @@ public final class TVFocusEngine {
     private func adopt(_ control: FocusControl) {
         let isEcho = CACurrentMediaTime() < control.echoDeadline
         control.echoDeadline = 0
-        if requested != nil, control === requested || control === focused {
+        guard control !== focused else {
+            guard let settle = settling else { return }
             // After the update that focused it.
-            let request = requests
-            after(0) { [self] in if requests == request, requested != nil { didSettle() } }
+            after(0) { [self] in if settling == settle { didSettle() } }
+            return
         }
-        // An echo's focus has moved on since.
-        guard control !== focused, !isEcho else { return }
+        // Focus has moved on since, and SwiftUI has been told.
+        if isEcho { return }
         guard isCandidate(control) else {
             unready = control
             return
