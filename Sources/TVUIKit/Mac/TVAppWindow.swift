@@ -38,7 +38,7 @@ public final class TVAppWindow: NSObject {
         let content: Content
 
         var body: some View {
-            TVPresentationHost { content }
+            SystemFocusHost(content: TVPresentationHost { content })
                 .environment(\.scenePhase, state.phase)
                 .font(.tv(.body))
                 .lineHeight(TVStyle.lineHeight)

@@ -11,6 +11,7 @@ public extension EnvironmentValues {
 
 extension EnvironmentValues {
     @Entry var focusSection: FocusSection? = nil
+    @Entry var systemFocus = FocusState<ObjectIdentifier?>().projectedValue
     @Entry var controlActions = ControlActions()
     @Entry var focusScrollOffset: TVFocusScrollOffset? = nil
     @Entry var focusControl: FocusControl? = nil
@@ -43,8 +44,8 @@ struct TVControl<Label: View>: View {
     @Environment(\.controlActions) private var actions
     @Environment(\.focusScrollOffset) private var scrollOffset
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.systemFocus) private var systemFocus
     @State private var control = FocusControl()
-    @FocusState private var hasSystemFocus: Bool
 
     var body: some View {
         let _ = update()
@@ -58,18 +59,10 @@ struct TVControl<Label: View>: View {
             .zIndex(control.inMenu == nil ? 0 : 1)
             .focusable()
             .focusEffectDisabled()
-            .focused($hasSystemFocus)
+            .focused(systemFocus, equals: ObjectIdentifier(control))
             .background(ViewAnchor { control.anchor = $0 })
-            .onAppear {
-                let focus = $hasSystemFocus
-                control.setSystemFocus = { focus.wrappedValue = $0 }
-                TVFocusEngine.shared.register(control)
-            }
+            .onAppear { TVFocusEngine.shared.register(control) }
             .onDisappear { TVFocusEngine.shared.unregister(control) }
-            .onChange(of: hasSystemFocus) { _, focused in
-                control.hasSystemFocus = focused
-                if focused { TVFocusEngine.shared.adopt(control) }
-            }
     }
 
     private var wholeCard: CardInMenu? { control.inMenu.flatMap { $0.artworkOnly ? nil : $0 } }
@@ -86,6 +79,30 @@ struct TVControl<Label: View>: View {
         control.actions = actions
         control.activate = action
         control.scrollOffset = scrollOffset
+    }
+}
+
+/// Holds SwiftUI's own focus for the whole window. SwiftUI ignores a `@FocusState` inside a lazy row once the row
+/// has been scrolled away and built again.
+struct SystemFocusHost<Content: View>: View {
+    let content: Content
+    @FocusState private var focused: ObjectIdentifier?
+
+    var body: some View {
+        content
+            .environment(\.systemFocus, $focused)
+            .background { Observer(focused: $focused) }
+    }
+
+    /// Apart, so that a focus move doesn't draw the whole page again.
+    private struct Observer: View {
+        @FocusState.Binding var focused: ObjectIdentifier?
+
+        var body: some View {
+            Color.clear
+                .onAppear { TVFocusEngine.shared.setSystemFocus = { focused = $0 } }
+                .onChange(of: focused) { _, control in TVFocusEngine.shared.systemFocusMoved(to: control) }
+        }
     }
 }
 
