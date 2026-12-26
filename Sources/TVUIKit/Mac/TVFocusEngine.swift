@@ -127,6 +127,8 @@ public final class TVFocusEngine {
     }
     /// Who took each button that is down, so its repeats and release go to the same place.
     private var pressOwners: [TVRemoteButton: UUID] = [:]
+    /// The buttons held right now. A release may still be waiting when a long press is due.
+    public private(set) var heldButtons: Set<TVRemoteButton> = []
     /// Presses still to be handled, one focus move at a time: a second move before SwiftUI has taken in the
     /// first makes it pass focus back and forth forever.
     private var waiting: [() -> Void] = []
@@ -198,6 +200,7 @@ public final class TVFocusEngine {
     // MARK: Presses
 
     public func press(_ button: TVRemoteButton, _ phase: TVRemotePhase) {
+        if phase == .up { heldButtons.remove(button) } else { heldButtons.insert(button) }
         if phase == .repeated, !waiting.isEmpty { return }
         waiting.append { [self] in handle(button, phase) }
         handleWaiting()
@@ -213,13 +216,34 @@ public final class TVFocusEngine {
         if phase == .down {
             let top = topLayer
             pressOwners[button] = interceptors.last { $0.layer >= top && $0.handle(button, .down) }?.id
-            if pressOwners[button] != nil { return }
+            if pressOwners[button] != nil {
+                holdUntilUpdate()
+                return
+            }
         } else if let owner = pressOwners[button] {
             if phase == .up { pressOwners[button] = nil }
             _ = interceptors.first { $0.id == owner }?.handle(button, phase)
+            holdUntilUpdate()
             return
         }
-        if focused.map(isCandidate) != true { validate() }
+        perform(button, phase)
+        // Most releases do nothing.
+        if phase != .up || button == .select, !isSearching(button.direction) { holdUntilUpdate() }
+    }
+
+    private func perform(_ button: TVRemoteButton, _ phase: TVRemotePhase) {
+        if focused.map(isCandidate) != true {
+            let gone = focused
+            validate()
+            // Finding a new control was this turn's one move; the press acts from it.
+            if focused !== gone {
+                waiting.insert({ [self] in
+                    perform(button, phase)
+                    holdUntilUpdate()
+                }, at: 0)
+                return
+            }
+        }
         // Nothing to focus on the page showing: only Back does anything, not the control still focused under it.
         if let focused, focused.layer < topLayer, button != .back { return }
 
@@ -228,7 +252,7 @@ public final class TVFocusEngine {
             guard let control = focused else { return }
             selectPress = (control, Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(500))
-                guard let self, !Task.isCancelled, self.longPress(control) else { return }
+                guard let self, !Task.isCancelled, self.heldButtons.contains(.select), self.longPress(control) else { return }
                 self.selectPress = nil
             })
         case (.select, .up):
@@ -379,6 +403,11 @@ public final class TVFocusEngine {
             endSearch(restoring: focused == nil)
             return
         }
+        // Another press may have made the app move focus.
+        guard settling == nil else {
+            searchAgain(search)
+            return
+        }
         scroller.scroll(search.scroll, to: search.start)
         if step(search.direction, inside: search.scroll.documentView) {
             finish(search)
@@ -391,20 +420,30 @@ public final class TVFocusEngine {
         search.idle = scroller.showsAhead(of: search.anchor, in: search.scroll, search.direction) ? search.idle + 1 : 0
         // Arrived: a row coming into view may still be laying out.
         if search.idle > 4 || CACurrentMediaTime() > search.deadline {
-            // Out of time, but what is ahead shows: nothing more is coming there.
-            let isAtEnd = search.idle > 0
-            if isAtEnd { deadEnd = (Weak(search.origin), search.direction, content) }
+            if search.idle > 4 { deadEnd = (Weak(search.origin), search.direction, content) }
             endSearch(restoring: true)
-            if isAtEnd, step(search.direction, leavingScroll: true) { finish(search) }
+            // Out of time, but what is ahead shows: go past it.
+            if search.idle > 0, step(search.direction, leavingScroll: true) { finish(search) }
             return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) { [self] in
-            MainActor.assumeIsolated { if self.search === search { continueSearch() } }
-        }
+        searchAgain(search)
+    }
+
+    private func searchAgain(_ search: Search) {
+        after(0.025) { [self] in if self.search === search { continueSearch() } }
+    }
+
+    /// Whether the last move that way only started a search or gave it one more step. A hold would delay it.
+    private func isSearching(_ direction: MoveCommandDirection?) -> Bool {
+        search.map { $0.direction == direction } ?? false
     }
 
     private func finish(_ search: Search) {
-        waiting.insert(contentsOf: Array(repeating: { [self] in move(search.direction) }, count: search.queued), at: 0)
+        let move = { [self] in
+            move(search.direction)
+            if !isSearching(search.direction) { holdUntilUpdate() }
+        }
+        waiting.insert(contentsOf: Array(repeating: move, count: search.queued), at: 0)
         handleWaiting()
     }
 
@@ -542,6 +581,8 @@ public final class TVFocusEngine {
         if systemFocused != control.systemID {
             control.echoDeadline = CACurrentMediaTime() + 2
             settle()
+        } else {
+            holdUntilUpdate()
         }
         setSystemFocus(control.systemID)
     }
@@ -556,6 +597,16 @@ public final class TVFocusEngine {
             // After a stall this can run before the update that focuses the control.
             afterUpdate { [self] in if settling == settle { didSettle() } }
         }
+    }
+
+    /// Keeps the next press waiting until SwiftUI has taken in what has changed so far. The app may have moved
+    /// focus itself for the last one.
+    private func holdUntilUpdate() {
+        guard settling == nil else { return }
+        settles += 1
+        let settle = settles
+        settling = settle
+        afterUpdate { [self] in if settling == settle { didSettle() } }
     }
 
     /// Runs `action` once SwiftUI has taken in what has changed so far, which it does as the run loop goes idle.
@@ -620,7 +671,7 @@ public final class TVFocusEngine {
                     focus(control, mirror: false)
                 } else {
                     validate()
-                    setSystemFocus(focused?.systemID)
+                    mirrorFocus()
                 }
             }
         }
@@ -719,6 +770,7 @@ public final class TVFocusEngine {
         focused = nil
         previous.isFocused = false
         setSystemFocus(nil)
+        holdUntilUpdate()
     }
 }
 
