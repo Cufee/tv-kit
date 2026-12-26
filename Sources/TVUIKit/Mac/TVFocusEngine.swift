@@ -214,7 +214,7 @@ public final class TVFocusEngine {
         case (_, .down), (_, .repeated):
             guard let direction = button.direction else { return }
             if let move = focused?.actions.move, move(direction) { return }
-            move(direction)
+            move(direction, isRepeat: phase == .repeated)
         default:
             break
         }
@@ -308,29 +308,35 @@ public final class TVFocusEngine {
 
     // MARK: Moving
 
-    /// Looking for a control that isn't built yet: lazy stacks build a row only as it scrolls into view.
-    /// One at a time; a repeated arrow joins it and any other move ends it.
+    /// Looking for a control that isn't built yet: lazy stacks build a row only as it scrolls into view, so
+    /// quick presses can outrun it. One at a time; the same arrow again waits its turn and any other move ends it.
     private final class Search {
         let direction: MoveCommandDirection
         let origin: FocusControl
+        let anchor: NSView
         let scroll: NSScrollView
+        /// Where the scroll view rested. What is found scrolls just into view from there.
         let start: CGPoint
+        let deadline = CACurrentMediaTime() + 2
         var idle = 0
-        var last: CGPoint?
-        init(_ direction: MoveCommandDirection, _ origin: FocusControl, _ scroll: NSScrollView) {
-            (self.direction, self.origin, self.scroll, start) = (direction, origin, scroll, scroll.contentView.bounds.origin)
+        var queued = 0
+        init(_ direction: MoveCommandDirection, _ origin: FocusControl, _ anchor: NSView, _ scroll: NSScrollView, from start: CGPoint) {
+            (self.direction, self.origin, self.anchor, self.scroll, self.start) = (direction, origin, anchor, scroll, start)
         }
     }
 
-    private func move(_ direction: MoveCommandDirection) {
+    private func move(_ direction: MoveCommandDirection, isRepeat: Bool = false) {
         awaitsDefault = false
         if let search {
-            if search.direction == direction { return }
+            if search.direction == direction {
+                if !isRepeat { search.queued += 1 }
+                return
+            }
             endSearch(restoring: true)
         }
         guard !step(direction), let current = focused, let anchor = current.anchor,
               let scroll = Self.scrolls(around: anchor).first(where: { scroller.canScroll($0, direction) }) else { return }
-        search = Search(direction, current, scroll)
+        search = Search(direction, current, anchor, scroll, from: scroller.target(of: scroll))
         continueSearch()
     }
 
@@ -340,21 +346,27 @@ public final class TVFocusEngine {
             endSearch(restoring: focused == nil)
             return
         }
-        if step(search.direction, inside: search.scroll.documentView) { return }
-        _ = scroller.scrollHalfPage(search.scroll, search.direction)
-        let now = search.scroll.contentView.bounds.origin
-        search.idle = now == search.last ? search.idle + 1 : 0
-        search.last = now
-        // At the end of the content, wait for rows still laying out before giving up. Nothing scrolls while
-        // the window is hidden.
-        if search.idle > 4 {
-            endSearch(restoring: true)
-            step(search.direction, leavingScroll: true)
+        scroller.scroll(search.scroll, to: search.start)
+        if step(search.direction, inside: search.scroll.documentView) {
+            finish(search)
             return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [self] in
+        scroller.scroll(search.scroll, to: scroller.advance(search.start, in: search.scroll, search.direction, past: search.anchor))
+        let pending = scroller.pendingOffset(of: search.scroll)
+        search.idle = abs(pending.width) + abs(pending.height) < 20 ? search.idle + 1 : 0
+        // Arrived: a row coming into view may still be laying out.
+        if search.idle > 4 || CACurrentMediaTime() > search.deadline {
+            endSearch(restoring: true)
+            if step(search.direction, leavingScroll: true) { finish(search) }
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) { [self] in
             MainActor.assumeIsolated { if self.search === search { continueSearch() } }
         }
+    }
+
+    private func finish(_ search: Search) {
+        for _ in 0..<search.queued { move(search.direction) }
     }
 
     private func endSearch(restoring: Bool) {

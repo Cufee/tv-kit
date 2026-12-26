@@ -60,6 +60,19 @@ func pagesRestWhereTVOSRestsThem(item: ClosedRange<Double>, before: Double, afte
     #expect(rest(1300...1366, from: 200, height: 2400, last: true) == 466)
 }
 
+/// Measured there too: twelve posters, 260 pt wide and 300 pt apart, in a 1920 pt row.
+@Test(arguments: [
+    // (poster, offset before, offset after)
+    (6, 0.0, 300.0), (8, 600.0, 900.0), (11, 1500.0, 1800.0),
+    (4, 900.0, 900.0), (2, 900.0, 600.0), (0, 300.0, 0.0),
+] as [(Int, Double, Double)])
+func rowsScrollJustFarEnough(poster: Int, before: Double, after: Double) {
+    let start = 80 + 300 * CGFloat(poster)
+    let rest = FocusGeometry.offset(showing: start...(start + 260), margin: 80, from: CGFloat(before), viewport: 1920,
+                                    content: 0...3720, snaps: false)
+    #expect(rest == CGFloat(after))
+}
+
 @Test func anItemTooTallForThePageShowsFromItsStart() {
     #expect(FocusGeometry.offset(showing: 2000...3500, margin: 180, from: 0, viewport: 1080, content: 0...9000) == 2000)
 }

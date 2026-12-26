@@ -38,7 +38,8 @@ final class FocusScroller: NSObject {
         return CGSize(width: motion.target.x - now.x, height: motion.target.y - now.y)
     }
 
-    private func target(of scroll: NSScrollView) -> CGPoint {
+    /// Where `scroll` is, or will be once it settles.
+    func target(of scroll: NSScrollView) -> CGPoint {
         motions[ObjectIdentifier(scroll)]?.target ?? scroll.contentView.bounds.origin
     }
 
@@ -65,26 +66,34 @@ final class FocusScroller: NSObject {
         }
     }
 
-    /// Heads half a page further that way. False when already heading for that end.
-    func scrollHalfPage(_ scroll: NSScrollView, _ direction: MoveCommandDirection) -> Bool {
-        guard canScroll(scroll, direction) else { return false }
-        // Wait for the last half page to arrive, so rows on the way are built and found.
-        let pending = pendingOffset(of: scroll), page = scroll.contentView.bounds.size
-        guard abs(pending.width) < page.width / 4, abs(pending.height) < page.height / 4 else { return true }
-        var to = target(of: scroll)
-        switch direction {
-        case .up: to.y -= page.height / 2
-        case .down: to.y += page.height / 2
-        case .left: to.x -= page.width / 2
-        default: to.x += page.width / 2
+    /// `point` moved that way when hardly anything past `control` shows there: what follows it can only be
+    /// built once it does.
+    func advance(_ point: CGPoint, in scroll: NSScrollView, _ direction: MoveCommandDirection, past control: NSView) -> CGPoint {
+        let item = scroll.contentView.convert(control.bounds, from: control)
+        let shown = CGRect(origin: point, size: scroll.contentView.bounds.size)
+        let room = switch direction {
+        case .up: item.minY - shown.minY
+        case .down: shown.maxY - item.maxY
+        case .left: item.minX - shown.minX
+        default: shown.maxX - item.maxX
         }
-        self.scroll(scroll, to: to)
-        return true
+        guard room < 60 else { return point }
+        let more = 180 - room
+        return switch direction {
+        case .up: clamp(CGPoint(x: point.x, y: point.y - more), in: scroll)
+        case .down: clamp(CGPoint(x: point.x, y: point.y + more), in: scroll)
+        case .left: clamp(CGPoint(x: point.x - more, y: point.y), in: scroll)
+        default: clamp(CGPoint(x: point.x + more, y: point.y), in: scroll)
+        }
+    }
+
+    private func clamp(_ point: CGPoint, in scroll: NSScrollView) -> CGPoint {
+        let range = range(of: scroll)
+        return CGPoint(x: min(max(point.x, range.minX), range.maxX), y: min(max(point.y, range.minY), range.maxY))
     }
 
     func scroll(_ scroll: NSScrollView, to point: CGPoint, animated: Bool = true) {
-        let range = range(of: scroll)
-        let to = CGPoint(x: min(max(point.x, range.minX), range.maxX), y: min(max(point.y, range.minY), range.maxY))
+        let to = clamp(point, in: scroll)
         let id = ObjectIdentifier(scroll)
         guard animated else {
             motions[id] = nil
@@ -107,8 +116,19 @@ final class FocusScroller: NSObject {
 
     /// Lazy stacks only estimate their size until rows are built, so where the page ends can still move.
     @objc private func contentResized() {
-        guard let (control, previous, time) = revealed, control.isFocused, CACurrentMediaTime() - time < 1 else { return }
-        show(control, from: previous)
+        guard let (control, previous, time) = revealed, control.isFocused else { return }
+        if CACurrentMediaTime() - time < 1 { show(control, from: previous) } else { showIfHidden(control) }
+    }
+
+    private func showIfHidden(_ control: FocusControl) {
+        guard control.isFocused, let anchor = control.anchor else { return }
+        let isHidden = TVFocusEngine.scrolls(around: anchor).contains { scroll in
+            let item = scroll.contentView.convert(anchor.bounds, from: anchor)
+            let shown = CGRect(origin: target(of: scroll), size: scroll.contentView.bounds.size)
+            return item.width <= shown.width && (item.minX < shown.minX - 1 || item.maxX > shown.maxX + 1)
+                || item.height <= shown.height && (item.minY < shown.minY - 1 || item.maxY > shown.maxY + 1)
+        }
+        if isHidden { reveal(control, from: nil) }
     }
 
     private func show(_ control: FocusControl, from previous: FocusControl?) {
@@ -124,7 +144,7 @@ final class FocusScroller: NSObject {
             let range = range(of: scroll)
             var to = target(of: scroll)
             to.x = FocusGeometry.offset(showing: item.minX...item.maxX, margin: 80, from: to.x, viewport: clip.bounds.width,
-                                        content: range.minX...(range.maxX + clip.bounds.width))
+                                        content: range.minX...(range.maxX + clip.bounds.width), snaps: false)
             if range.height > 0, let y = control.scrollOffset?(item, CGRect(origin: to, size: clip.bounds.size)) {
                 to.y = y
             } else {
@@ -166,7 +186,9 @@ final class FocusScroller: NSObject {
     private func start(for scroll: NSScrollView) {
         guard link == nil else { return }
         lastFrame = 0
-        link = scroll.displayLink(target: self, selector: #selector(step))
+        // The window's, not the scroll view's: AppKit stops a view's link while the view is hidden, as a lazy
+        // row is once it scrolls away, and then nothing scrolls.
+        link = scroll.window?.displayLink(target: self, selector: #selector(step))
         link?.add(to: .main, forMode: .common)
     }
 
@@ -180,7 +202,13 @@ final class FocusScroller: NSObject {
             // Something else scrolled it, such as the page itself: that wins.
             guard abs(now.x - motion.position.x) < 2, abs(now.y - motion.position.y) < 2 else {
                 motions[id] = nil
-                revealed = nil
+                if let control = revealed?.control {
+                    revealed = nil
+                    // SwiftUI also puts a scroll view back as it redraws, which can leave focus off screen.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [self] in
+                        MainActor.assumeIsolated { if revealed == nil { showIfHidden(control) } }
+                    }
+                }
                 continue
             }
             motion.position.x = Self.spring(motion.position.x, to: motion.target.x, &motion.velocity.dx, dt)
