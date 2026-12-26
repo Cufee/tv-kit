@@ -67,6 +67,7 @@ struct TVControl<Label: View>: View {
             }
             .onDisappear { TVFocusEngine.shared.unregister(control) }
             .onChange(of: hasSystemFocus) { _, focused in
+                control.hasSystemFocus = focused
                 if focused { TVFocusEngine.shared.adopt(control) }
             }
     }

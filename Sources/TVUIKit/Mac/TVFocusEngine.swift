@@ -40,6 +40,9 @@ final class FocusControl {
     @ObservationIgnored var actions = ControlActions()
     @ObservationIgnored var scrollOffset: TVFocusScrollOffset?
     @ObservationIgnored var setSystemFocus: (Bool) -> Void = { _ in }
+    @ObservationIgnored var hasSystemFocus = false
+    /// The engine told SwiftUI to focus it, until this time. SwiftUI may answer after focus has moved on.
+    @ObservationIgnored fileprivate var echoDeadline: CFTimeInterval = 0
     @ObservationIgnored weak var anchor: NSView?
     /// The part of a card above its caption.
     @ObservationIgnored weak var artwork: NSView?
@@ -129,6 +132,8 @@ public final class TVFocusEngine {
     /// Counts the times SwiftUI was told to focus a control; nil once it has.
     private var settling: Int?
     private var settles = 0
+    /// SwiftUI answers when told to focus a control. It doesn't while the window isn't key.
+    private var isAnswered = true
     private var selectPress: (control: FocusControl, hold: Task<Void, Never>)?
 
     private(set) var focused: FocusControl?
@@ -502,7 +507,10 @@ public final class TVFocusEngine {
         previous?.actions.focusObservers.forEach { $0(false) }
         // SwiftUI takes focus from the old control itself. Telling it too left a shared binding at nil.
         if mirror {
-            settle()
+            if !control.hasSystemFocus {
+                control.echoDeadline = CACurrentMediaTime() + 2
+                settle()
+            }
             control.setSystemFocus(true)
         }
         scroller.reveal(control, from: previous)
@@ -510,28 +518,41 @@ public final class TVFocusEngine {
 
     private func settle() {
         settles += 1
-        settling = settles
-        // SwiftUI never focuses a control that goes away first.
-        didSettle(settles, after: 0.3)
-    }
-
-    private func didSettle(_ settle: Int, after delay: Double = 0) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
-            MainActor.assumeIsolated {
+        let settle = settles
+        settling = settle
+        after(isAnswered ? 0.3 : 0.03) { [self] in
+            guard settling == settle else { return }
+            // After a stall this can run before the update that focuses the control: let that through first.
+            after(0.05) { [self] in
                 guard settling == settle else { return }
-                settling = nil
-                handleWaiting()
+                isAnswered = false
+                didSettle()
             }
         }
     }
 
+    private func didSettle() {
+        settling = nil
+        handleWaiting()
+    }
+
+    private func after(_ delay: Double, _ action: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { action() } }
+    }
+
     /// SwiftUI moved its focus, because a view set its `@FocusState`: follow it.
     func adopt(_ control: FocusControl) {
+        let isEcho = CACurrentMediaTime() < control.echoDeadline
+        control.echoDeadline = 0
+        if isEcho { isAnswered = true }
         guard control !== focused else {
+            guard let settle = settling else { return }
             // After the update that focused it.
-            if let settling { didSettle(settling) }
+            after(0) { [self] in if settling == settle { didSettle() } }
             return
         }
+        // Focus has moved on since, and SwiftUI has been told.
+        if isEcho { return }
         guard isCandidate(control) else {
             unready = control
             return
