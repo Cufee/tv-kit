@@ -9,9 +9,14 @@ public extension EnvironmentValues {
     @Entry var tvFocusActive = true
 }
 
+private enum SystemFocus {
+    // SwiftUI reads a default anew each time, and logs a fault for every focus state made outside a view's body.
+    nonisolated(unsafe) static let none = FocusState<UUID?>().projectedValue
+}
+
 extension EnvironmentValues {
     @Entry var focusSection: FocusSection? = nil
-    @Entry var systemFocus = FocusState<UUID?>().projectedValue
+    @Entry var systemFocus = SystemFocus.none
     @Entry var controlActions = ControlActions()
     @Entry var focusScrollOffset: TVFocusScrollOffset? = nil
     @Entry var focusControl: FocusControl? = nil
