@@ -418,6 +418,8 @@ public final class TVFocusEngine {
                     groups.append((control.frame, [control], nil))
                 }
             }
+            // Up from the tab bar must not enter artwork that starts above it but has its buttons below.
+            groups.removeAll { !$0.members.contains { FocusGeometry.reaches($0.frame, past: current.frame, direction) } }
             if let i = FocusGeometry.best(from: current.frame, direction, among: groups.map(\.frame)) {
                 focus(member(of: groups[i].members, in: groups[i].section, from: current.frame, direction))
                 return true

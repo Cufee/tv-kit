@@ -12,16 +12,16 @@ enum FocusGeometry {
         let along: CGFloat
         switch direction {
         case .right:
-            guard target.minX >= origin.midX, target.maxX > origin.maxX + 1 else { return nil }
+            guard target.minX >= origin.midX, reaches(target, past: origin, direction) else { return nil }
             along = max(0, target.minX - origin.maxX)
         case .left:
-            guard target.maxX <= origin.midX, target.minX < origin.minX - 1 else { return nil }
+            guard target.maxX <= origin.midX, reaches(target, past: origin, direction) else { return nil }
             along = max(0, origin.minX - target.maxX)
         case .down:
-            guard target.minY >= origin.midY, target.maxY > origin.maxY + 1 else { return nil }
+            guard target.minY >= origin.midY, reaches(target, past: origin, direction) else { return nil }
             along = max(0, target.minY - origin.maxY)
         case .up:
-            guard target.maxY <= origin.midY, target.minY < origin.minY - 1 else { return nil }
+            guard target.maxY <= origin.midY, reaches(target, past: origin, direction) else { return nil }
             along = max(0, origin.minY - target.maxY)
         @unknown default:
             return nil
@@ -34,6 +34,16 @@ enum FocusGeometry {
         default:
             let gap = max(0, max(target.minX - origin.maxX, origin.minX - target.maxX))
             return along + gap * 3 + (gap > 0 ? 300 : 0) + abs(target.midX - origin.midX) * 0.05
+        }
+    }
+
+    static func reaches(_ target: CGRect, past origin: CGRect, _ direction: MoveCommandDirection) -> Bool {
+        switch direction {
+        case .right: target.maxX > origin.maxX + 1
+        case .left: target.minX < origin.minX - 1
+        case .down: target.maxY > origin.maxY + 1
+        case .up: target.minY < origin.minY - 1
+        @unknown default: false
         }
     }
 
