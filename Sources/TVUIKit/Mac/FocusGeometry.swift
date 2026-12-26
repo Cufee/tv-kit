@@ -77,9 +77,10 @@ enum FocusGeometry {
     }
 
     /// Where a scroll view rests on one axis so that `item` shows with `margin` around it, as tvOS does:
-    /// unmoved when it already shows that way, all the way to the end when it shows there too, else just far
-    /// enough. An item too long for the margin is centred, or shows from its start. The first and last things
-    /// to focus bring whatever is above or below them into view. `inset` is what covers the page's start.
+    /// unmoved when it already shows that way, all the way to the end when it comes from off screen and shows
+    /// there too, else just far enough. An item too long for the margin is centred, or shows from its start.
+    /// The first and last things to focus bring whatever is above or below them into view. `inset` is what
+    /// covers the page's start.
     /// A row (`snaps` false) only ever moves just far enough.
     static func offset(showing item: ClosedRange<CGFloat>, margin: CGFloat, from offset: CGFloat,
                        viewport: CGFloat, content: ClosedRange<CGFloat>, inset: CGFloat = 0, snaps: Bool = true,
@@ -90,6 +91,7 @@ enum FocusGeometry {
         let room = viewport - (item.upperBound - item.lowerBound)
         guard room > 0 else { return min(max(item.lowerBound, first), last) }
         let margin = min(margin, room / 2)
+        let snaps = snaps && !(item.lowerBound >= offset && item.upperBound <= offset + viewport)
         if item.lowerBound - margin < offset {
             let rest = snaps && item.upperBound <= first + viewport ? first : item.lowerBound - margin
             return min(max(rest, first), last)

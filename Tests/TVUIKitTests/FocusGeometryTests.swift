@@ -42,6 +42,8 @@ private func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat = 100, _ h: CGFloat =
     (441.0...911.0, 835.0, 0.0),        // it also shows at the very top, so the page goes there
     (2004.0...2315.0, 1000.0, 1415.0),
     (3582.0...4052.0, 2900.0, 3006.0),  // and at the very end
+    (805.0...871.0, 700.0, 625.0),      // already fully on screen: only as far as the margin
+    (805.0...871.0, 821.0, 0.0),        // partly cut off: to the very top
 ] as [(ClosedRange<Double>, Double, Double)])
 func pagesRestWhereTVOSRestsThem(item: ClosedRange<Double>, before: Double, after: Double) {
     let rest = FocusGeometry.offset(showing: CGFloat(item.lowerBound)...CGFloat(item.upperBound), margin: 180,

@@ -354,6 +354,7 @@ public final class TVFocusEngine {
         }
         guard !step(direction), let current = focused, let anchor = current.anchor,
               let scroll = Self.scrolls(around: anchor).first(where: { scroller.canScroll($0, direction) }) else { return }
+        scroller.showIfHidden(current)
         search = Search(direction, current, anchor, scroll, from: scroller.target(of: scroll))
         continueSearch()
     }
@@ -373,13 +374,13 @@ public final class TVFocusEngine {
         if deadEnd?.origin.value !== search.origin || deadEnd?.direction != search.direction || deadEnd?.content != content {
             scroller.scroll(search.scroll, to: scroller.advance(search.start, in: search.scroll, search.direction, past: search.anchor))
         }
-        let pending = scroller.pendingOffset(of: search.scroll)
-        search.idle = abs(pending.width) + abs(pending.height) < 20 ? search.idle + 1 : 0
+        search.idle = scroller.showsAhead(of: search.anchor, in: search.scroll, search.direction) ? search.idle + 1 : 0
         // Arrived: a row coming into view may still be laying out.
         if search.idle > 4 || CACurrentMediaTime() > search.deadline {
-            deadEnd = (Weak(search.origin), search.direction, content)
+            let isAtEnd = search.idle > 4
+            if isAtEnd { deadEnd = (Weak(search.origin), search.direction, content) }
             endSearch(restoring: true)
-            if step(search.direction, leavingScroll: true) { finish(search) }
+            if isAtEnd, step(search.direction, leavingScroll: true) { finish(search) }
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) { [self] in
@@ -511,7 +512,7 @@ public final class TVFocusEngine {
         settles += 1
         settling = settles
         // SwiftUI never focuses a control that goes away first.
-        didSettle(settles, after: 0.1)
+        didSettle(settles, after: 0.3)
     }
 
     private func didSettle(_ settle: Int, after delay: Double = 0) {
