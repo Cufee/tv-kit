@@ -473,12 +473,25 @@ public final class TVFocusEngine {
             // Not into a section that starts that way but has its controls elsewhere.
             groups.removeAll { !$0.members.contains { FocusGeometry.reaches($0.frame, past: current.frame, direction) } }
             if let i = FocusGeometry.best(from: current.frame, direction, among: groups.map(\.frame)) {
-                focus(member(of: groups[i].members, in: groups[i].section, from: current.frame, direction))
+                let next = member(of: groups[i].members, in: groups[i].section, from: current.frame, direction)
+                if !leavingScroll, mayHideUnbuilt(between: current, and: next, direction) { return false }
+                focus(next)
                 return true
             }
             if let level { searched = level }
         }
         return false
+    }
+
+    /// Whether a lazy stack may still have to build something on the way to `next`, such as rows between a page's
+    /// grid and the controls at its top: there is room for it, and it isn't all on screen.
+    private func mayHideUnbuilt(between current: FocusControl, and next: FocusControl, _ direction: MoveCommandDirection) -> Bool {
+        guard FocusGeometry.gap(from: current.frame, to: next.frame, direction) > FocusScroller.ahead,
+              let from = current.anchor, let to = next.anchor else { return false }
+        return Self.scrolls(around: from).contains { scroll in
+            scroller.canScroll(scroll, direction) && scroll.documentView.map(to.isDescendant(of:)) ?? false
+                && !scroll.contentView.bounds.intersects(scroll.contentView.convert(to.bounds, from: to))
+        }
     }
 
     /// Where focus lands on entering a section: its named entry, else its last focused control, else the

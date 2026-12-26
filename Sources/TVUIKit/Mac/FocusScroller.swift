@@ -87,7 +87,7 @@ final class FocusScroller: NSObject {
         return clamp(to, in: scroll)
     }
 
-    private static let ahead: CGFloat = 240
+    static let ahead: CGFloat = 240
 
     /// Whether that part already shows, or the scroll view has arrived.
     func showsAhead(of control: NSView, in scroll: NSScrollView, _ direction: MoveCommandDirection) -> Bool {

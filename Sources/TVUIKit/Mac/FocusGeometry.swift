@@ -9,23 +9,15 @@ enum FocusGeometry {
     /// height with the origin. A target outside the origin's column pays for the gap and a fixed step,
     /// so the control right below wins over a nearer one off to the side.
     static func score(from origin: CGRect, to target: CGRect, _ direction: MoveCommandDirection) -> CGFloat? {
-        let along: CGFloat
-        switch direction {
-        case .right:
-            guard target.minX >= origin.midX, reaches(target, past: origin, direction) else { return nil }
-            along = max(0, target.minX - origin.maxX)
-        case .left:
-            guard target.maxX <= origin.midX, reaches(target, past: origin, direction) else { return nil }
-            along = max(0, origin.minX - target.maxX)
-        case .down:
-            guard target.minY >= origin.midY, reaches(target, past: origin, direction) else { return nil }
-            along = max(0, target.minY - origin.maxY)
-        case .up:
-            guard target.maxY <= origin.midY, reaches(target, past: origin, direction) else { return nil }
-            along = max(0, origin.minY - target.maxY)
-        @unknown default:
-            return nil
+        let isThatWay = switch direction {
+        case .right: target.minX >= origin.midX
+        case .left: target.maxX <= origin.midX
+        case .down: target.minY >= origin.midY
+        case .up: target.maxY <= origin.midY
+        @unknown default: false
         }
+        guard isThatWay, reaches(target, past: origin, direction) else { return nil }
+        let along = gap(from: origin, to: target, direction)
         switch direction {
         case .left, .right:
             // Right at the end of a row does nothing, as on tvOS, rather than climbing to another row.
@@ -34,6 +26,17 @@ enum FocusGeometry {
         default:
             let gap = max(0, max(target.minX - origin.maxX, origin.minX - target.maxX))
             return along + gap * 3 + (gap > 0 ? 300 : 0) + abs(target.midX - origin.midX) * 0.05
+        }
+    }
+
+    /// The room between the two, along the arrow.
+    static func gap(from origin: CGRect, to target: CGRect, _ direction: MoveCommandDirection) -> CGFloat {
+        switch direction {
+        case .right: max(0, target.minX - origin.maxX)
+        case .left: max(0, origin.minX - target.maxX)
+        case .down: max(0, target.minY - origin.maxY)
+        case .up: max(0, origin.minY - target.maxY)
+        @unknown default: 0
         }
     }
 
