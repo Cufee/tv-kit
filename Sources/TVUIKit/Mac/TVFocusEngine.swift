@@ -126,6 +126,8 @@ public final class TVFocusEngine {
     private var selectPress: (control: FocusControl, hold: Task<Void, Never>)?
 
     private(set) var focused: FocusControl?
+    /// The layer focus was on when a page there ran out of controls.
+    private var lostLayer = 0
     /// Controls that had focus, newest last, for returning to the one that opened a page or a cover.
     private var history: [Weak<FocusControl>] = []
     private var isReturning = false
@@ -156,7 +158,11 @@ public final class TVFocusEngine {
     }
 
     func register(_ handler: BackHandler) { backHandlers[ObjectIdentifier(handler)] = handler }
-    func unregister(_ handler: BackHandler) { backHandlers[ObjectIdentifier(handler)] = nil }
+    func unregister(_ handler: BackHandler) {
+        backHandlers[ObjectIdentifier(handler)] = nil
+        // Closing a page without controls uncovers the one below, whose focused control may be gone.
+        scheduleValidate()
+    }
 
     /// Offers presses to `handle` before focus gets them, while nothing on a higher layer is showing.
     /// A press it takes (returns true for) stays with it until the button comes up.
@@ -552,7 +558,7 @@ public final class TVFocusEngine {
         }
         refreshFrames(all)
         // Leaving a layer returns to what had focus under it, as Back from a page does.
-        if isReturning || layer < focused?.layer ?? 0,
+        if isReturning || layer < focused?.layer ?? lostLayer,
            let back = (history + [returnTarget].compactMap { $0 }).last(where: { entry in all.contains { $0 === entry.value && !(isReturning && $0.isNavigation) } })?.value {
             awaitsDefault = false
             focus(back)
@@ -587,6 +593,7 @@ public final class TVFocusEngine {
     private func loseFocus() {
         guard let previous = focused else { return }
         history.append(Weak(previous))
+        lostLayer = previous.layer
         focused = nil
         previous.isFocused = false
         previous.actions.focusObservers.forEach { $0(false) }
