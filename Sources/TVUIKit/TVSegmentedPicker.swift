@@ -21,12 +21,12 @@ public struct TVSegmentedPicker<Value: Hashable>: View {
         }
         .pickerStyle(.segmented)
         #else
-        HStack(spacing: 0) {
+        EqualWidths {
             ForEach(options, id: \.value) { option in
                 Button { selection = option.value } label: {
                     Text(option.title)
                 }
-                .tvButtonStyle(SegmentStyle(titles: options.map(\.title), isSelected: option.value == selection) {
+                .tvButtonStyle(SegmentStyle(isSelected: option.value == selection) {
                     if TVFocusEngine.shared.hasUserInput { selection = option.value }
                 })
                 .tvSectionEntry(option.value == selection)
@@ -43,42 +43,60 @@ public struct TVSegmentedPicker<Value: Hashable>: View {
 }
 
 #if os(macOS)
+/// A row of views as wide as the widest, or sharing the width given.
+private struct EqualWidths: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CGFloat?) -> CGSize {
+        let width = proposal.width ?? widest(of: subviews, &cache) * CGFloat(subviews.count)
+        return CGSize(width: width, height: proposal.height ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CGFloat?) {
+        let size = CGSize(width: bounds.width / CGFloat(max(1, subviews.count)), height: bounds.height)
+        for (i, view) in subviews.enumerated() {
+            view.place(at: CGPoint(x: bounds.minX + CGFloat(i) * size.width, y: bounds.minY), proposal: ProposedViewSize(size))
+        }
+    }
+
+    func makeCache(subviews: Subviews) -> CGFloat? { nil }
+
+    private func widest(of subviews: Subviews, _ cache: inout CGFloat?) -> CGFloat {
+        let width = cache ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        cache = width
+        return width
+    }
+}
+
 private struct SegmentStyle: ButtonStyle {
-    /// Every segment's title, to size this one by the longest.
-    let titles: [String]
     let isSelected: Bool
     let onFocus: () -> Void
 
     func makeBody(configuration: Configuration) -> some View {
-        Segment(label: configuration.label, titles: titles, isSelected: isSelected, onFocus: onFocus)
+        Segment(label: configuration.label, isSelected: isSelected, onFocus: onFocus)
     }
 
     private struct Segment<Label: View>: View {
         let label: Label
-        let titles: [String]
         let isSelected: Bool
         let onFocus: () -> Void
         @TVControlFocus private var isFocused
 
         var body: some View {
-            ZStack {
-                ForEach(titles, id: \.self) { Text($0).hidden() }
-                label.foregroundStyle(isFocused ? .black : .white)
-            }
-            .font(.tv(.body, weight: .semibold))
-            .lineLimit(1)
-            .padding(.horizontal, 23.5)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .scaleEffect(isFocused ? 1.04 : 1)
-            .background {
-                Capsule().fill(isFocused ? Color(white: 0.91) : .white.opacity(isSelected ? 0.2 : 0))
-                    .padding(.horizontal, isFocused ? 5 : 9)
-                    .padding(.vertical, isFocused ? 5 : 9)
-                    .shadow(color: .black.opacity(isFocused ? 0.3 : 0), radius: 16, y: 8)
-            }
-            .animation(TVStyle.focusSpring, value: isFocused)
-            .animation(TVStyle.focusSpring, value: isSelected)
-            .onChange(of: isFocused) { _, focused in if focused, !isSelected { onFocus() } }
+            label
+                .foregroundStyle(isFocused ? .black : .white)
+                .font(.tv(.body, weight: .semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 23.5)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .scaleEffect(isFocused ? 1.04 : 1)
+                .background {
+                    Capsule().fill(isFocused ? Color(white: 0.91) : .white.opacity(isSelected ? 0.2 : 0))
+                        .padding(.horizontal, isFocused ? 5 : 9)
+                        .padding(.vertical, isFocused ? 5 : 9)
+                        .shadow(color: .black.opacity(isFocused ? 0.3 : 0), radius: 16, y: 8)
+                }
+                .animation(TVStyle.focusSpring, value: isFocused)
+                .animation(TVStyle.focusSpring, value: isSelected)
+                .onChange(of: isFocused) { _, focused in if focused, !isSelected { onFocus() } }
         }
     }
 }
