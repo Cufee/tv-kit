@@ -35,9 +35,8 @@ private func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat = 100, _ h: CGFloat =
 /// Rests measured in the tvOS simulator: eight rows, 311 and 470 pt high by turns, in a 1080 pt page.
 @Test(arguments: [
     // (item, offset before, offset after)
-    (441.0...911.0, 0.0, 11.0),         // down: its end stops 180 pt from the bottom
     (1015.0...1326.0, 11.0, 426.0),
-    (1430.0...1900.0, 426.0, 1000.0),
+    (1430.0...1900.0, 426.0, 1000.0),   // down: its end stops 180 pt from the bottom
     (1015.0...1326.0, 1000.0, 835.0),   // up: its start stops 180 pt from the top
     (441.0...911.0, 835.0, 0.0),        // it also shows at the very top, so the page goes there
     (2004.0...2315.0, 1000.0, 1415.0),
@@ -49,6 +48,19 @@ func pagesRestWhereTVOSRestsThem(item: ClosedRange<Double>, before: Double, afte
     let rest = FocusGeometry.offset(showing: CGFloat(item.lowerBound)...CGFloat(item.upperBound), margin: 180,
                                     from: CGFloat(before), viewport: 1080, content: 0...4086)
     #expect(rest == CGFloat(after))
+}
+
+/// Not as on tvOS, which scrolls a little and hides the tab bar.
+@Test func aPageAtItsStartStaysThereWhileTheCardFits() {
+    func rest(_ item: ClosedRange<CGFloat>, from offset: CGFloat) -> CGFloat {
+        FocusGeometry.offset(showing: item, margin: 180, from: offset, viewport: 1080, content: 0...4086)
+    }
+    #expect(rest(722...1034.5, from: 0) == 0)
+    // Coming up from the next shelf, and asked again once the page is there.
+    #expect(rest(722...1034.5, from: rest(722...1034.5, from: 1002.5)) == 0)
+    // Too low for its lift, so not from the start, and asked again it stays.
+    #expect(rest(722...1060, from: 0) == 160)
+    #expect(rest(722...1060, from: rest(722...1060, from: 1002.5)) == rest(722...1060, from: 1002.5))
 }
 
 /// Also measured there: nothing to focus above a button leaves the page at its start, nothing below at its end.
