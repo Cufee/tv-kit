@@ -77,7 +77,8 @@ SwiftUI's own focus, navigation and presentation modifiers don't work with a rem
 | Instead of | Use |
 | --- | --- |
 | `.font(.body)` and the other text styles | `.font(.tv(.body))` |
-| `buttonStyle`, `focusSection`, `focused` | `tvButtonStyle`, `tvFocusSection`, `tvFocused` |
+| `buttonStyle`, `focused` | `tvButtonStyle`, `tvFocused` |
+| `focusSection` | `tvFocusRow`, `tvFocusSection` |
 | `defaultFocus(_:_:priority:)` | `tvDefaultFocus(_:_:)` |
 | `onExitCommand`, `onMoveCommand`, `onPlayPauseCommand` | `tvExitCommand`, `tvMoveCommand`, `tvPlayPauseCommand` |
 | `NavigationStack`, `TabView`, `List` | `TVNavigationStack`, `TVTabView`, `TVList` |
@@ -86,6 +87,8 @@ SwiftUI's own focus, navigation and presentation modifiers don't work with a rem
 | `searchable`, `TextField`, `SecureField` | `tvSearchable`, `TVTextField` |
 | `Picker` with `.segmented` | `TVSegmentedPicker` |
 | `glassEffect` | `tvGlass(in:)` |
+
+Put `tvFocusRow()` around each row of a page, such as its buttons or its season tabs. Focus moves only to what lies straight above or below the focused control, on both platforms. A row spans the page, so Up and Down stop at it from every column, even when its controls are all off to one side. `TVShelf` and `TVFocusGrid` rows already do this. `tvFocusSection()` covers only the size of its content, for groups side by side.
 
 Keep sign-ins in a [TVSecretFile](Sources/TVUIKit/Mac/TVSecretFile.swift) if the app isn't signed for a developer team. The Keychain asks for permission again after each update of such an app, in a dialog a remote can't answer.
 

@@ -65,9 +65,8 @@ public struct TVShelf<Content: View>: View {
     }
 }
 
-/// A grid built from explicit rows. On tvOS each row is a full-width focus section: in a plain grid,
-/// Down from a column with nothing beneath it (the last row is usually short) finds no target and focus
-/// is stuck, while a full-width section always catches the move and hands focus to its nearest item.
+/// A grid built from explicit rows, each a `tvFocusRow()`: in a plain grid, Down from a column with nothing
+/// beneath it (the last row is usually short) finds no target and focus is stuck.
 public struct TVFocusGrid<Item: Identifiable, Cell: View>: View {
     let items: [Item]
     let columns: Int
@@ -105,19 +104,6 @@ public struct TVFocusGrid<Item: Identifiable, Cell: View>: View {
     }
 
     public var body: some View {
-        #if os(tvOS)
-        grid
-            .defaultFocus($focused, entersAtFirst ? items.first?.id : nil, priority: .userInitiated)
-        #else
-        if entersAtFirst {
-            grid.tvFocusSection()
-        } else {
-            grid
-        }
-        #endif
-    }
-
-    private var grid: some View {
         LazyVStack(alignment: .leading, spacing: rowSpacing) {
             ForEach(Self.rows(items, columns: columns)) { row in
                 HStack(alignment: .top, spacing: columnSpacing) {
@@ -127,14 +113,13 @@ public struct TVFocusGrid<Item: Identifiable, Cell: View>: View {
                             .tvSectionEntry(entersAtFirst && item.id == items.first?.id)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // Only on tvOS: the Mac engine finds a short row's neighbour geometrically.
-                #if os(tvOS)
-                .focusSection()
-                #endif
+                .tvFocusRow()
             }
         }
         .padding(.horizontal, TVStyle.edge)
+        #if os(tvOS)
+        .defaultFocus($focused, entersAtFirst ? items.first?.id : nil, priority: .userInitiated)
+        #endif
     }
 }
 

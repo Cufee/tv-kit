@@ -4,79 +4,70 @@ import SwiftUI
 
 /// The geometry of a tvOS focus move. Frames are in window coordinates with y growing downward.
 enum FocusGeometry {
-    /// How far `target` is from `origin` in `direction`, or nil when it isn't that way: it must start
-    /// past the origin's centre and reach past its far edge, and a sideways target must share some
-    /// height with the origin. A target outside the origin's column pays for the gap and a fixed step,
-    /// so the control right below wins over a nearer one off to the side.
-    static func score(from origin: CGRect, to target: CGRect, _ direction: MoveCommandDirection) -> CGFloat? {
-        let isThatWay = switch direction {
-        case .right: target.minX >= origin.midX
-        case .left: target.maxX <= origin.midX
-        case .down: target.minY >= origin.midY
-        case .up: target.maxY <= origin.midY
-        @unknown default: false
+    struct Item {
+        let frame: CGRect
+        /// The sections it is in, by index.
+        var sections: [Int] = []
+    }
+
+    /// A frame turned so the arrow points along `near` to `far`.
+    private struct Turned {
+        let near, far, low, high: CGFloat
+
+        init(_ frame: CGRect, _ direction: MoveCommandDirection) {
+            (near, far) = switch direction {
+            case .down: (frame.minY, frame.maxY)
+            case .up: (-frame.maxY, -frame.minY)
+            case .right: (frame.minX, frame.maxX)
+            default: (-frame.maxX, -frame.minX)
+            }
+            (low, high) = direction == .up || direction == .down ? (frame.minX, frame.maxX) : (frame.minY, frame.maxY)
         }
-        guard isThatWay, reaches(target, past: origin, direction) else { return nil }
-        let along = gap(from: origin, to: target, direction)
-        switch direction {
-        case .left, .right:
-            // Right at the end of a row does nothing, as on tvOS, rather than climbing to another row.
-            guard target.minY < origin.maxY, target.maxY > origin.minY else { return nil }
-            return along + abs(target.midY - origin.midY) * 0.05
-        default:
-            let gap = max(0, max(target.minX - origin.maxX, origin.minX - target.maxX))
-            return along + gap * 3 + (gap > 0 ? 300 : 0) + abs(target.midX - origin.midX) * 0.05
+
+        func overlaps(_ other: Turned) -> Bool { low < other.high - slack && high > other.low + slack }
+        /// How far the centre of the part beside `other` is from its centre.
+        func offset(besides other: Turned) -> CGFloat {
+            abs(max(low, other.low) + min(high, other.high) - other.low - other.high) / 2
         }
+        func offset(from other: Turned) -> CGFloat { abs(low + high - other.low - other.high) / 2 }
+    }
+
+    /// Views laid out edge to edge can differ by a rounding error.
+    private static let slack: CGFloat = 0.5
+
+    /// Where tvOS moves focus. It sweeps the focused control along the arrow and takes the first item it
+    /// touches, however little. A section starting past the control catches the sweep where its own items are
+    /// all off to the side, and gives focus to its nearest row, at the item closest to the control. Otherwise
+    /// nothing moves: being near, or in the same section, counts for nothing.
+    /// - Parameter origin: The focused control.
+    static func landing(from origin: Item, _ direction: MoveCommandDirection, among items: [Item], sections: [CGRect]) -> Int? {
+        let me = Turned(origin.frame, direction)
+        let frames = items.map { Turned($0.frame, direction) }, areas = sections.map { Turned($0, direction) }
+        let ahead = items.indices.filter { frames[$0].far > me.far + slack }
+        let touched = ahead.filter { frames[$0].overlaps(me) }
+        let hit = nearest(touched, in: frames) { $0.offset(besides: me) }
+
+        let catching = areas.indices.filter { i in
+            let area = areas[i]
+            guard !origin.sections.contains(i), area.overlaps(me), area.near >= me.far - slack,
+                  ahead.contains(where: { items[$0].sections.contains(i) }),
+                  !touched.contains(where: { items[$0].sections.contains(i) }) else { return false }
+            guard let hit else { return true }
+            return area.far <= frames[hit].near + slack || area.near < frames[hit].near - slack && area.overlaps(frames[hit])
+        }
+        guard let caught = nearest(catching, in: areas, by: { $0.offset(besides: me) }) else { return hit }
+        return nearest(ahead.filter { items[$0].sections.contains(caught) }, in: frames) { $0.offset(from: me) }
+    }
+
+    /// The first row of them along the arrow, then the one with the smallest `offset`.
+    private static func nearest(_ indices: [Int], in frames: [Turned], by offset: (Turned) -> CGFloat) -> Int? {
+        guard let near = indices.map({ frames[$0].near }).min() else { return nil }
+        return indices.filter { frames[$0].near <= near + slack }.min { offset(frames[$0]) < offset(frames[$1]) }
     }
 
     /// The room between the two, along the arrow.
     static func gap(from origin: CGRect, to target: CGRect, _ direction: MoveCommandDirection) -> CGFloat {
-        switch direction {
-        case .right: max(0, target.minX - origin.maxX)
-        case .left: max(0, origin.minX - target.maxX)
-        case .down: max(0, target.minY - origin.maxY)
-        case .up: max(0, origin.minY - target.maxY)
-        @unknown default: 0
-        }
-    }
-
-    static func reaches(_ target: CGRect, past origin: CGRect, _ direction: MoveCommandDirection) -> Bool {
-        switch direction {
-        case .right: target.maxX > origin.maxX + 1
-        case .left: target.minX < origin.minX - 1
-        case .down: target.maxY > origin.maxY + 1
-        case .up: target.minY < origin.minY - 1
-        @unknown default: false
-        }
-    }
-
-    /// A section that runs behind `origin`, such as artwork under the tab bar, counts from past it.
-    static func part(of section: CGRect, past origin: CGRect, _ direction: MoveCommandDirection) -> CGRect {
-        guard section.contains(CGPoint(x: origin.midX, y: origin.midY)) else { return section }
-        return switch direction {
-        case .down where section.maxY > origin.maxY: section.divided(atDistance: origin.maxY - section.minY, from: .minYEdge).remainder
-        case .up where section.minY < origin.minY: section.divided(atDistance: origin.minY - section.minY, from: .minYEdge).slice
-        case .right where section.maxX > origin.maxX: section.divided(atDistance: origin.maxX - section.minX, from: .minXEdge).remainder
-        case .left where section.minX < origin.minX: section.divided(atDistance: origin.minX - section.minX, from: .minXEdge).slice
-        default: section
-        }
-    }
-
-    /// The index of the best target in `direction`, if any is that way.
-    static func best(from origin: CGRect, _ direction: MoveCommandDirection, among targets: [CGRect]) -> Int? {
-        targets.indices
-            .compactMap { i in score(from: origin, to: targets[i], direction).map { (i, $0) } }
-            .min { $0.1 < $1.1 }?.0
-    }
-
-    /// Entering a section: the item closest to where focus came from, measured across the arrow, so Down
-    /// from the third poster of one row lands under it in the next.
-    static func entry(from origin: CGRect, _ direction: MoveCommandDirection, among targets: [CGRect]) -> Int? {
-        func distance(_ target: CGRect) -> CGFloat {
-            let dx = abs(target.midX - origin.midX), dy = abs(target.midY - origin.midY)
-            return direction == .left || direction == .right ? dy + dx * 0.3 : dx + dy * 0.3
-        }
-        return targets.indices.min { distance(targets[$0]) < distance(targets[$1]) }
+        max(0, Turned(target, direction).near - Turned(origin, direction).far)
     }
 
     /// Where a scroll view rests on one axis so that `item` shows with `margin` around it, as tvOS does:

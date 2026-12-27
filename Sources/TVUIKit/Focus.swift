@@ -20,7 +20,13 @@ public extension View {
         #endif
     }
 
-    /// Groups the controls inside: a move stays among them while it can.
+    /// A row that Up and Down reach from any column, however short it is. Put one around every row of a page.
+    func tvFocusRow() -> some View {
+        frame(maxWidth: .infinity, alignment: .leading).tvFocusSection()
+    }
+
+    /// Catches a move that crosses this area but none of its controls, and gives focus to the closest of them.
+    /// For groups side by side; a row of a page is a `tvFocusRow()`.
     func tvFocusSection() -> some View {
         #if os(tvOS)
         focusSection()

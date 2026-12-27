@@ -37,6 +37,7 @@ public struct TVTabView<ID: Hashable, Page: View>: View {
     #else
     @State private var opened: Set<ID> = []
     @State private var bar = FocusSection()
+    @State private var pages = FocusSection()
 
     @State private var isPageCovering = false
 
@@ -44,10 +45,14 @@ public struct TVTabView<ID: Hashable, Page: View>: View {
 
     public var body: some View {
         ZStack(alignment: .top) {
+            // From just under the bar, so that Down reaches a page with nothing right below the tab.
+            ViewAnchor { pages.anchor = $0 }
+                .padding(.top, TVTabBarMetrics.top + TVTabBarMetrics.height - TVStyle.safeArea.top)
             ForEach(tabs.filter { opened.contains($0.id) || $0.id == selection }) { tab in
                 ActivePage(isShowing: tab.id == selection, content: page(tab.id))
             }
             .safeAreaPadding(.top, TVTabBarMetrics.pageTop - TVStyle.safeArea.top)
+            .environment(\.focusSection, pages)
             .onPreferenceChange(TabBarHiddenKey.self) { isPageCovering = $0 }
 
             HStack(spacing: 6) {
@@ -67,6 +72,7 @@ public struct TVTabView<ID: Hashable, Page: View>: View {
             .transformEnvironment(\.controlActions) { $0.isNavigation = true }
             .environment(\.focusSection, bar)
             .environment(\.tvFocusActive, !isPageCovering)
+            .frame(maxWidth: .infinity)
             .background(ViewAnchor { bar.anchor = $0 })
             .padding(.top, TVTabBarMetrics.top - TVStyle.safeArea.top)
             .offset(y: isHidden ? -(TVTabBarMetrics.top + TVTabBarMetrics.height + 20) : 0)

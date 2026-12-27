@@ -486,76 +486,48 @@ public final class TVFocusEngine {
                 section.entry == nil || section.entry == direction || sections.contains { $0 === section }
             }
         }
-        // Artwork running behind the tab bar makes the page's section reach past it on every side.
-        if current.actions.isNavigation, direction != .down {
-            others = others.filter(\.actions.isNavigation)
-        }
         if let container {
             others = others.filter { $0.anchor?.isDescendant(of: container) ?? false }
         }
-        // Up and Down leave a page only once it is scrolled to that end: its unbuilt rows come first.
-        if !leavingScroll, direction == .up || direction == .down, let anchor = current.anchor,
-           let page = Self.scrolls(around: anchor).last(where: { scroller.canScroll($0, direction) }),
-           let content = page.documentView {
-            others = others.filter { $0.anchor?.isDescendant(of: content) ?? false }
+        var areas: [FocusSection] = []
+        func item(_ control: FocusControl) -> FocusGeometry.Item {
+            FocusGeometry.Item(frame: control.frame, sections: control.sections.filter { !$0.frame.isNull }.map { section in
+                if let i = areas.firstIndex(where: { $0 === section }) { return i }
+                areas.append(section)
+                return areas.count - 1
+            })
         }
-        // Innermost section outward: a move stays inside its section while it can.
-        var searched: AnyObject = current
-        for level in sections.map(Optional.some) + [nil] {
-            // Each section directly under this level is one target, each loose control another.
-            var groups: [(frame: CGRect, members: [FocusControl], section: FocusSection?)] = []
-            for control in others where level == nil || control.sections.contains(where: { $0 === level }) {
-                let chain = control.sections
-                let child: FocusSection? = if let i = chain.firstIndex(where: { $0 === level }) {
-                    i > 0 ? chain[i - 1] : nil
-                } else {
-                    chain.last
-                }
-                if let child {
-                    if child === searched { continue }
-                    if let i = groups.firstIndex(where: { $0.section === child }) {
-                        groups[i].members.append(control)
-                    } else {
-                        let frame = child.frame.isNull ? control.frame : child.frame
-                        groups.append((FocusGeometry.part(of: frame, past: current.frame, direction), [control], child))
-                    }
-                } else {
-                    groups.append((control.frame, [control], nil))
-                }
-            }
-            // Not into a section that starts that way but has its controls elsewhere.
-            groups.removeAll { !$0.members.contains { FocusGeometry.reaches($0.frame, past: current.frame, direction) } }
-            if let i = FocusGeometry.best(from: current.frame, direction, among: groups.map(\.frame)) {
-                let next = member(of: groups[i].members, in: groups[i].section, from: current.frame, direction)
-                if !leavingScroll, mayHideUnbuilt(between: current, and: next, direction) { return false }
-                focus(next)
-                return true
-            }
-            if let level { searched = level }
+        let origin = item(current), items = others.map(item)
+        guard let landing = FocusGeometry.landing(from: origin, direction, among: items, sections: areas.map(\.frame)) else { return false }
+        let next = entry(for: others[landing], from: current, among: others)
+        if !leavingScroll, mayHideUnbuilt(between: current, and: next, direction) { return false }
+        focus(next)
+        return true
+    }
+
+    /// Where focus lands when a move from `current` reaches `control`: at the entry its section names, or where a
+    /// sidebar was left.
+    private func entry(for control: FocusControl, from current: FocusControl, among others: [FocusControl]) -> FocusControl {
+        for section in control.sections where !current.sections.contains(where: { $0 === section }) {
+            let members = others.filter { $0.section === section }
+            if let entry = members.first(where: \.actions.isSectionEntry)
+                // tvOS returns to the search keyboard at its first letter.
+                ?? members.first(where: { section.lastFocused != nil && $0.actions.isPageHeader && $0.actions.prefersDefaultFocus })
+                ?? members.first(where: { section.entry != nil && $0 === section.lastFocused }) { return entry }
         }
-        return false
+        return control
     }
 
     /// Whether a lazy stack may still have to build something on the way to `next`, such as rows between a page's
-    /// grid and the controls at its top: there is room for it, and `next` is off screen.
+    /// grid and the controls at its top: `next` is far off screen, or outside a page that has more to show.
     private func mayHideUnbuilt(between current: FocusControl, and next: FocusControl, _ direction: MoveCommandDirection) -> Bool {
-        guard FocusGeometry.gap(from: current.frame, to: next.frame, direction) > FocusScroller.ahead,
-              let from = current.anchor, let to = next.anchor else { return false }
+        guard let from = current.anchor, let to = next.anchor else { return false }
+        let isFar = FocusGeometry.gap(from: current.frame, to: next.frame, direction) > FocusScroller.ahead
         return Self.scrolls(around: from).contains { scroll in
-            scroller.canScroll(scroll, direction) && scroll.documentView.map(to.isDescendant(of:)) ?? false
-                && !scroll.contentView.bounds.intersects(scroll.contentView.convert(to.bounds, from: to))
+            guard scroller.canScroll(scroll, direction), let content = scroll.documentView else { return false }
+            guard to.isDescendant(of: content) else { return direction == .up || direction == .down }
+            return isFar && !scroll.contentView.bounds.intersects(scroll.contentView.convert(to.bounds, from: to))
         }
-    }
-
-    /// Where focus lands on entering a section: its named entry, a sidebar's last focused control, else, as
-    /// on tvOS, the one closest to where focus came from.
-    private func member(of members: [FocusControl], in section: FocusSection?, from origin: CGRect,
-                        _ direction: MoveCommandDirection) -> FocusControl {
-        members.first(where: \.actions.isSectionEntry)
-            // tvOS returns to the search keyboard at its first letter.
-            ?? members.first { section?.lastFocused != nil && $0.actions.isPageHeader && $0.actions.prefersDefaultFocus }
-            ?? members.first { section?.entry != nil && $0 === section?.lastFocused }
-            ?? members[FocusGeometry.entry(from: origin, direction, among: members.map(\.frame)) ?? 0]
     }
 
     // MARK: Focusing

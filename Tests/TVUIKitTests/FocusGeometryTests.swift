@@ -1,5 +1,6 @@
 #if os(macOS)
 import CoreGraphics
+import SwiftUI
 import Testing
 @testable import TVUIKit
 
@@ -7,29 +8,60 @@ private func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat = 100, _ h: CGFloat =
     CGRect(x: x, y: y, width: w, height: h)
 }
 
-@Test func rightPrefersTheSameRowOverANearerItemAbove() {
-    #expect(FocusGeometry.best(from: rect(0, 500), .right, among: [rect(120, 360), rect(260, 500)]) == 1)
+/// One press recorded in the tvOS simulator, from a control at (800, 100), 300 × 150.
+struct Landing: CustomTestStringConvertible {
+    let testDescription: String
+    var direction = MoveCommandDirection.down
+    /// The sections the control itself is in.
+    var home: [Int] = []
+    var sections: [CGRect] = []
+    let items: [(frame: CGRect, sections: [Int])]
+    let lands: Int?
 }
 
-@Test func rightAtTheEndOfARowStaysPut() {
-    // The last poster of a short row, with a tab up and to the right.
-    #expect(FocusGeometry.best(from: rect(360, 1180, 240, 465), .right, among: [rect(597, 54, 130, 52)]) == nil)
-}
-
-@Test func downFromAWideButtonPicksTheItemUnderItsCentre() {
-    let row = (0..<6).map { rect(CGFloat($0) * 300, 400, 200, 300) }
-    #expect(FocusGeometry.best(from: rect(600, 100, 400, 80), .down, among: row) == 2)
-}
-
-@Test func nothingBehindTheArrowIsATarget() {
-    let left = rect(300, 500), levelButNotRight = rect(480, 300, 100, 500)
-    #expect(FocusGeometry.best(from: rect(500, 500), .right, among: [left, levelButNotRight]) == nil)
-    #expect(FocusGeometry.best(from: rect(500, 500), .left, among: [left, levelButNotRight]) == 0)
-}
-
-@Test func enteringARowLandsUnderWhereFocusCameFrom() {
-    let row = [rect(0, 400), rect(300, 400), rect(620, 400), rect(940, 400)]
-    #expect(FocusGeometry.entry(from: rect(640, 100), .down, among: row) == 2)
+@Test(arguments: [
+    Landing(testDescription: "a 10 pt overlap beats an aligned item 2 pt lower",
+            items: [(rect(1090, 300, 300, 150), []), (rect(800, 302, 285, 150), [])], lands: 0),
+    Landing(testDescription: "an item touching the path's edge is not in it",
+            items: [(rect(1100, 300, 300, 150), [])], lands: nil),
+    Landing(testDescription: "in one row, the closest overlap wins, not the closest item",
+            items: [(rect(400, 300, 600, 150), []), (rect(1040, 300, 180, 150), [])], lands: 0),
+    Landing(testDescription: "an item starting above us but ending below is reachable",
+            items: [(rect(950, 40, 400, 400), [])], lands: 0),
+    Landing(testDescription: "a row catches a move past its own items",
+            sections: [rect(0, 260, 1920, 20)],
+            items: [(rect(100, 260, 200, 20), [0]), (rect(800, 290, 300, 150), [])], lands: 0),
+    Landing(testDescription: "a section only as wide as its items doesn't",
+            sections: [rect(100, 300, 500, 150)],
+            items: [(rect(100, 300, 200, 150), [0]), (rect(800, 600, 300, 150), [])], lands: 1),
+    Landing(testDescription: "a section ending where the next item starts still catches",
+            sections: [rect(0, 300, 900, 150)],
+            items: [(rect(100, 300, 200, 150), [0]), (rect(950, 450, 300, 150), [])], lands: 0),
+    Landing(testDescription: "a section reaching past an item beside it doesn't",
+            sections: [rect(0, 300, 900, 150)],
+            items: [(rect(100, 300, 200, 150), [0]), (rect(950, 449, 300, 150), [])], lands: 1),
+    Landing(testDescription: "inside a section, the nearest row wins, however far aside",
+            sections: [rect(0, 300, 1920, 500)],
+            items: [(rect(50, 300, 200, 150), [0]), (rect(500, 302, 250, 150), [0])], lands: 0),
+    Landing(testDescription: "a section starting beside us doesn't catch",
+            sections: [rect(950, 240, 900, 300)],
+            items: [(rect(1500, 400, 300, 100), [0])], lands: nil),
+    Landing(testDescription: "our own section has no say",
+            home: [0], sections: [rect(0, 100, 1920, 700)],
+            items: [(rect(100, 400, 300, 150), [0])], lands: nil),
+    Landing(testDescription: "nor does it hold us",
+            home: [0], sections: [rect(0, 100, 1920, 900)],
+            items: [(rect(800, 600, 300, 150), [0]), (rect(800, 350, 300, 150), [])], lands: 1),
+    Landing(testDescription: "Right: 10 pt of shared height is enough", direction: .right,
+            items: [(rect(1200, 240, 200, 150), []), (rect(1500, 100, 300, 150), [])], lands: 0),
+    Landing(testDescription: "Right: a full-height section gives its first column, closest by height", direction: .right,
+            sections: [rect(1300, 0, 500, 1080)],
+            items: [(rect(1350, 900, 300, 100), [0]), (rect(1350, 500, 300, 100), [0])], lands: 1),
+])
+func focusLandsWhereTVOSPutsIt(_ landing: Landing) {
+    let origin = FocusGeometry.Item(frame: rect(800, 100, 300, 150), sections: landing.home)
+    let items = landing.items.map { FocusGeometry.Item(frame: $0.frame, sections: $0.sections) }
+    #expect(FocusGeometry.landing(from: origin, landing.direction, among: items, sections: landing.sections) == landing.lands)
 }
 
 /// Rests measured in the tvOS simulator: eight rows, 311 and 470 pt high by turns, in a 1080 pt page.

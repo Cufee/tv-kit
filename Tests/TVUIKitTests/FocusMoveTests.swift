@@ -1,0 +1,75 @@
+#if os(macOS)
+import AppKit
+import SwiftUI
+import Testing
+@testable import TVUIKit
+
+/// Up from every episode stops at the seasons before it reaches the buttons, in a real window.
+@MainActor
+@Test(.timeLimit(.minutes(1))) func upVisitsEveryRowOfAShowPage() async throws {
+    let page = await FocusPage {
+        VStack(alignment: .leading, spacing: 40) {
+            HStack(spacing: 24) { Stop("play", 260, 66); Stop("more", 160, 66) }.tvFocusRow()
+            HStack(spacing: 0) { ForEach(1..<5) { Stop("season\($0)", 130, 66) } }.tvFocusRow()
+            TVShelf("") { ForEach(1..<9) { Stop("episode\($0)", 410, 300) } }
+        }
+    }
+    #expect(page.focus == "play")
+    await page.press(.down)
+    #expect(page.focus.hasPrefix("season"))
+    await page.press(.down)
+    #expect(page.focus == "episode1")
+    for column in [2, 5, 8] {
+        for _ in 0..<8 where page.focus != "episode\(column)" { await page.press(.right) }
+        await page.press(.up)
+        #expect(page.focus.hasPrefix("season"), "Up from episode \(column) went to \(page.focus)")
+        await page.press(.up)
+        #expect(["play", "more"].contains(page.focus))
+        await page.press(.down)
+        await page.press(.down)
+        #expect(page.focus.hasPrefix("episode"))
+    }
+}
+
+private struct Stop: View {
+    let name: String, size: CGSize
+    init(_ name: String, _ width: CGFloat, _ height: CGFloat) { (self.name, size) = (name, CGSize(width: width, height: height)) }
+
+    var body: some View {
+        Button {} label: { Label(name: name).frame(width: size.width, height: size.height) }.tvButtonStyle(.plain)
+    }
+
+    private struct Label: View {
+        let name: String
+        @TVControlFocus private var isFocused
+        var body: some View {
+            Color.gray.onChange(of: isFocused, initial: true) { _, focused in if focused { FocusPage.showing?.focus = name } }
+        }
+    }
+}
+
+/// A page in a window that never shows.
+@MainActor
+private final class FocusPage {
+    static weak var showing: FocusPage?
+    var focus = ""
+    private let window: NSWindow
+
+    init<Page: View>(@ViewBuilder _ page: @escaping () -> Page) async {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1920, height: 1080), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        Self.showing = self
+        let host = NSHostingView(rootView: SystemFocusHost(content: TVPresentationHost(content: page)))
+        host.sizingOptions = []
+        window.contentView = host
+        for _ in 0..<100 where focus.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    func press(_ button: TVRemoteButton) async {
+        TVFocusEngine.shared.press(button, .down)
+        TVFocusEngine.shared.press(button, .up)
+        try? await Task.sleep(for: .milliseconds(200))
+    }
+}
+#endif
