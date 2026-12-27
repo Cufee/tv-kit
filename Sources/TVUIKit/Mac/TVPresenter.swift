@@ -134,10 +134,18 @@ private struct PresentationModifier<Presented: View>: ViewModifier {
         func makeCoordinator() -> UUID { id }
         func makeNSView(context: Context) -> NSView { NSView() }
         func updateNSView(_ view: NSView, context: Context) {
-            TVPresenter.shared.show(
-                id, layer: context.environment.tvFocusLayer + 1,
-                content: AnyView(content().environment(\.self, context.environment)), dismiss: dismiss
-            )
+            let layer = context.environment.tvFocusLayer + 1
+            // Inside the page's environment, which wins over anything set around the content: a default
+            // focus on the button that opened this would make every control here the default.
+            let shown = content()
+                .environment(\.tvFocusLayer, layer)
+                .environment(\.tvFocusActive, true)
+                .environment(\.focusSection, nil)
+                .environment(\.controlActions, ControlActions())
+                .environment(\.defaultFocusValue, nil)
+                .environment(\.focusScrollOffset, nil)
+                .environment(\.self, context.environment)
+            TVPresenter.shared.show(id, layer: layer, content: AnyView(shown), dismiss: dismiss)
         }
         static func dismantleNSView(_ view: NSView, coordinator: UUID) { TVPresenter.shared.hide(coordinator) }
     }
@@ -176,9 +184,6 @@ private struct TVPresentedContent: View {
             .safeAreaPadding(TVStyle.safeArea)
             .modifier(BackHandlerModifier(.dismiss) { presentation.dismiss(); return true })
             .environment(\.tvFocusLayer, presentation.layer)
-            .environment(\.tvFocusActive, true)
-            .environment(\.focusSection, nil)
-            .environment(\.controlActions, ControlActions())
     }
 }
 
