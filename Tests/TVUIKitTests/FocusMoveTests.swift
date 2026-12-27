@@ -4,30 +4,66 @@ import SwiftUI
 import Testing
 @testable import TVUIKit
 
-/// Up from every episode stops at the seasons before it reaches the buttons, in a real window.
+/// One at a time: there is one focus engine.
 @MainActor
-@Test(.timeLimit(.minutes(1))) func upVisitsEveryRowOfAShowPage() async throws {
-    let page = await FocusPage {
-        VStack(alignment: .leading, spacing: 40) {
-            HStack(spacing: 24) { Stop("play", 260, 66); Stop("more", 160, 66) }.tvFocusRow()
-            HStack(spacing: 0) { ForEach(1..<5) { Stop("season\($0)", 130, 66) } }.tvFocusRow()
-            TVShelf("") { ForEach(1..<9) { Stop("episode\($0)", 410, 300) } }
+@Suite(.serialized)
+struct FocusMoveTests {
+    /// Up from every episode stops at the seasons before it reaches the buttons, in a real window.
+    @Test(.timeLimit(.minutes(1))) func upVisitsEveryRowOfAShowPage() async throws {
+        let page = await FocusPage {
+            VStack(alignment: .leading, spacing: 40) {
+                HStack(spacing: 24) { Stop("play", 260, 66); Stop("more", 160, 66) }.tvFocusRow()
+                HStack(spacing: 0) { ForEach(1..<5) { Stop("season\($0)", 130, 66) } }.tvFocusRow()
+                TVShelf("") { ForEach(1..<9) { Stop("episode\($0)", 410, 300) } }
+            }
         }
+        #expect(page.focus == "play")
+        await page.press(.down)
+        #expect(page.focus.hasPrefix("season"))
+        await page.press(.down)
+        #expect(page.focus == "episode1")
+        for column in [2, 5, 8] {
+            for _ in 0..<8 where page.focus != "episode\(column)" { await page.press(.right) }
+            await page.press(.up)
+            #expect(page.focus.hasPrefix("season"), "Up from episode \(column) went to \(page.focus)")
+            await page.press(.up)
+            #expect(["play", "more"].contains(page.focus))
+            await page.press(.down)
+            await page.press(.down)
+            #expect(page.focus.hasPrefix("episode"))
+        }
+        await page.close()
     }
-    #expect(page.focus == "play")
-    await page.press(.down)
-    #expect(page.focus.hasPrefix("season"))
-    await page.press(.down)
-    #expect(page.focus == "episode1")
-    for column in [2, 5, 8] {
-        for _ in 0..<8 where page.focus != "episode\(column)" { await page.press(.right) }
-        await page.press(.up)
-        #expect(page.focus.hasPrefix("season"), "Up from episode \(column) went to \(page.focus)")
-        await page.press(.up)
-        #expect(["play", "more"].contains(page.focus))
+
+    /// Up returns to the entry of the whole header, though it sits in a smaller section inside.
+    @Test(.timeLimit(.minutes(1))) func aSectionCanOwnTheEntriesInsideIt() async throws {
+        let page = await FocusPage {
+            VStack(alignment: .leading, spacing: 40) {
+                HStack(spacing: 24) {
+                    Stop("play", 260, 66)
+                    HStack(spacing: 24) { Stop("like", 160, 66).tvSectionEntry(true); Stop("dislike", 160, 66) }.tvFocusSection()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .tvFocusSection(ownsNestedEntries: true)
+                // Its picker names an entry only for itself.
+                HStack(spacing: 24) {
+                    Stop("previous", 260, 66)
+                    HStack(spacing: 24) { Stop("today", 160, 66).tvSectionEntry(true) }.tvFocusSection()
+                }
+                .tvFocusRow()
+                Stop("below", 260, 66).tvFocusRow()
+            }
+        }
+        #expect(page.focus == "play")
         await page.press(.down)
+        #expect(page.focus == "previous")
         await page.press(.down)
-        #expect(page.focus.hasPrefix("episode"))
+        #expect(page.focus == "below")
+        await page.press(.up)
+        #expect(page.focus == "previous")
+        await page.press(.up)
+        #expect(page.focus == "like")
+        await page.close()
     }
 }
 
@@ -67,8 +103,14 @@ private final class FocusPage {
     }
 
     func press(_ button: TVRemoteButton) async {
+        let before = focus
         TVFocusEngine.shared.press(button, .down)
         TVFocusEngine.shared.press(button, .up)
+        for _ in 0..<100 where focus == before { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    func close() async {
+        window.contentView = nil
         try? await Task.sleep(for: .milliseconds(200))
     }
 }

@@ -82,6 +82,7 @@ struct ControlActions {
 final class FocusSection {
     /// The only direction focus may enter from, for a sidebar.
     var entry: MoveCommandDirection?
+    var ownsNestedEntries = false
     weak var anchor: NSView?
     var parent: FocusSection?
     weak var lastFocused: FocusControl?
@@ -509,7 +510,9 @@ public final class TVFocusEngine {
     /// sidebar was left.
     private func entry(for control: FocusControl, from current: FocusControl, among others: [FocusControl]) -> FocusControl {
         for section in control.sections where !current.sections.contains(where: { $0 === section }) {
-            let members = others.filter { $0.section === section }
+            let members = others.filter { other in
+                section.ownsNestedEntries ? other.sections.contains { $0 === section } : other.section === section
+            }
             if let entry = members.first(where: \.actions.isSectionEntry)
                 // tvOS returns to the search keyboard at its first letter.
                 ?? members.first(where: { section.lastFocused != nil && $0.actions.isPageHeader && $0.actions.prefersDefaultFocus })

@@ -137,11 +137,12 @@ struct ViewAnchor: NSViewRepresentable {
 
 struct FocusSectionModifier: ViewModifier {
     let entry: MoveCommandDirection?
+    var ownsNestedEntries = false
     @Environment(\.focusSection) private var parent
     @State private var section = FocusSection()
 
     func body(content: Content) -> some View {
-        let _ = (section.parent, section.entry) = (parent, entry)
+        let _ = (section.parent, section.entry, section.ownsNestedEntries) = (parent, entry, ownsNestedEntries)
         content
             .environment(\.focusSection, section)
             .background(ViewAnchor { section.anchor = $0 })

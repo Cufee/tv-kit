@@ -27,11 +27,13 @@ public extension View {
 
     /// Catches a move that crosses this area but none of its controls, and gives focus to the closest of them.
     /// For groups side by side; a row of a page is a `tvFocusRow()`.
-    func tvFocusSection() -> some View {
+    /// - Parameter ownsNestedEntries: On the Mac, a `tvSectionEntry(_:)` in a section inside this one is this
+    ///   one's entry too, as tvOS's `defaultFocus` on the outer view would have it.
+    func tvFocusSection(ownsNestedEntries: Bool = false) -> some View {
         #if os(tvOS)
         focusSection()
         #else
-        modifier(FocusSectionModifier(entry: nil))
+        modifier(FocusSectionModifier(entry: nil, ownsNestedEntries: ownsNestedEntries))
         #endif
     }
 
@@ -54,7 +56,7 @@ public extension View {
     }
     #endif
 
-    /// On the Mac, focus entering the enclosing section lands here when `isEntry` is true. tvOS uses
+    /// On the Mac, focus entering the innermost section around this lands here when `isEntry` is true. tvOS uses
     /// `defaultFocus` for the same, so this does nothing there.
     func tvSectionEntry(_ isEntry: Bool) -> some View {
         #if os(tvOS)
