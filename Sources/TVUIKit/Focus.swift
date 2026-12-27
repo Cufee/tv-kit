@@ -28,7 +28,8 @@ public extension View {
     /// Catches a move that crosses this area but none of its controls, and gives focus to the closest of them.
     /// For groups side by side; a row of a page is a `tvFocusRow()`.
     /// - Parameter ownsNestedEntries: On the Mac, a `tvSectionEntry(_:)` in a section inside this one is this
-    ///   one's entry too, as tvOS's `defaultFocus` on the outer view would have it.
+    ///   one's entry instead, as tvOS's `defaultFocus` on the outer view would have it: moves within this section
+    ///   ignore it.
     func tvFocusSection(ownsNestedEntries: Bool = false) -> some View {
         #if os(tvOS)
         focusSection()

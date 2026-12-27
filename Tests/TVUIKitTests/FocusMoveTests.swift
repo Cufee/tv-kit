@@ -41,7 +41,7 @@ struct FocusMoveTests {
             VStack(alignment: .leading, spacing: 40) {
                 HStack(spacing: 24) {
                     Stop("play", 260, 66)
-                    HStack(spacing: 24) { Stop("like", 160, 66).tvSectionEntry(true); Stop("dislike", 160, 66) }.tvFocusSection()
+                    HStack(spacing: 24) { Stop("like", 160, 66); Stop("dislike", 160, 66).tvSectionEntry(true) }.tvFocusSection()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .tvFocusSection(ownsNestedEntries: true)
@@ -62,7 +62,34 @@ struct FocusMoveTests {
         await page.press(.up)
         #expect(page.focus == "previous")
         await page.press(.up)
+        #expect(page.focus == "dislike")
+        // Only from outside the header.
+        await page.press(.left)
+        await page.press(.left)
+        #expect(page.focus == "play")
+        await page.press(.right)
         #expect(page.focus == "like")
+        await page.close()
+    }
+
+    /// A grid that starts at its first card does so only for a move from outside it.
+    @Test(.timeLimit(.minutes(1))) func movesInsideAGridKeepTheirColumn() async throws {
+        struct Card: Identifiable { let id: Int }
+        let page = await FocusPage {
+            VStack(alignment: .leading, spacing: 40) {
+                HStack(spacing: 24) { Spacer(); Stop("sort", 160, 66) }.tvFocusRow()
+                TVFocusGrid((1...8).map(Card.init), columns: 4, entersAtFirst: true) { Stop("card\($0.id)", 260, 300) }
+            }
+        }
+        #expect(page.focus == "sort")
+        await page.press(.down)
+        #expect(page.focus == "card1")
+        await page.press(.right)
+        await page.press(.right)
+        await page.press(.down)
+        #expect(page.focus == "card7")
+        await page.press(.up)
+        #expect(page.focus == "card3")
         await page.close()
     }
 }

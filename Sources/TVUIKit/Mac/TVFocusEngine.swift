@@ -509,7 +509,9 @@ public final class TVFocusEngine {
     /// Where focus lands when a move from `current` reaches `control`: at the entry its section names, or where a
     /// sidebar was left.
     private func entry(for control: FocusControl, from current: FocusControl, among others: [FocusControl]) -> FocusControl {
-        for section in control.sections where !current.sections.contains(where: { $0 === section }) {
+        // One that owns the entries inside it decides alone, so moves within it have no entry.
+        let owner = control.sections.lastIndex(where: \.ownsNestedEntries) ?? 0
+        for section in control.sections.dropFirst(owner) where !current.sections.contains(where: { $0 === section }) {
             let members = others.filter { other in
                 section.ownsNestedEntries ? other.sections.contains { $0 === section } : other.section === section
             }

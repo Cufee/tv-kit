@@ -104,6 +104,19 @@ public struct TVFocusGrid<Item: Identifiable, Cell: View>: View {
     }
 
     public var body: some View {
+        #if os(tvOS)
+        grid
+            .defaultFocus($focused, entersAtFirst ? items.first?.id : nil, priority: .userInitiated)
+        #else
+        if entersAtFirst {
+            grid.tvFocusSection(ownsNestedEntries: true)
+        } else {
+            grid
+        }
+        #endif
+    }
+
+    private var grid: some View {
         LazyVStack(alignment: .leading, spacing: rowSpacing) {
             ForEach(Self.rows(items, columns: columns)) { row in
                 HStack(alignment: .top, spacing: columnSpacing) {
@@ -117,9 +130,6 @@ public struct TVFocusGrid<Item: Identifiable, Cell: View>: View {
             }
         }
         .padding(.horizontal, TVStyle.edge)
-        #if os(tvOS)
-        .defaultFocus($focused, entersAtFirst ? items.first?.id : nil, priority: .userInitiated)
-        #endif
     }
 }
 
