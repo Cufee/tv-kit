@@ -55,6 +55,8 @@ public final class TVAppWindow: NSObject {
         guard shared == nil else { return }
         // macOS thickens text; tvOS doesn't. Core Graphics doesn't see registered defaults.
         UserDefaults.standard.set(0, forKey: "AppleFontSmoothing")
+        // After a crash, macOS would ask whether to reopen the windows, in an alert a remote can't answer.
+        UserDefaults.standard.set(true, forKey: "ApplePersistenceIgnoreState")
         shared = TVAppWindow(content())
         registerQuit(bundleID + ".quit", deadline: quitDeadline)
         TVRemoteInput.start()
