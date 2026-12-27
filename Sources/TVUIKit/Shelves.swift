@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// A titled horizontal row of cards. Each shelf is its own focus section, so moving up or down returns
-/// to the card last focused in that row. An empty title draws the cards alone.
+/// A titled horizontal row of cards. Each shelf is its own focus section, so moving up or down always
+/// enters the row, at its closest card. An empty title draws the cards alone.
 public struct TVShelf<Content: View>: View {
     let title: String
     let note: String?
@@ -128,9 +128,7 @@ public struct TVFocusGrid<Item: Identifiable, Cell: View>: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                // Only on tvOS: a Mac engine finds a short row's neighbour geometrically, and a section
-                // there would return to its last-focused item, so Up from one row's first column landed
-                // on another column of the row above.
+                // Only on tvOS: the Mac engine finds a short row's neighbour geometrically.
                 #if os(tvOS)
                 .focusSection()
                 #endif

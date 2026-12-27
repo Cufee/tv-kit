@@ -547,14 +547,14 @@ public final class TVFocusEngine {
         }
     }
 
-    /// Where focus lands on entering a section: its named entry, else its last focused control, else the
-    /// one closest to where focus came from.
+    /// Where focus lands on entering a section: its named entry, a sidebar's last focused control, else, as
+    /// on tvOS, the one closest to where focus came from.
     private func member(of members: [FocusControl], in section: FocusSection?, from origin: CGRect,
                         _ direction: MoveCommandDirection) -> FocusControl {
         members.first(where: \.actions.isSectionEntry)
             // tvOS returns to the search keyboard at its first letter.
             ?? members.first { section?.lastFocused != nil && $0.actions.isPageHeader && $0.actions.prefersDefaultFocus }
-            ?? members.first { $0 === section?.lastFocused }
+            ?? members.first { section?.entry != nil && $0 === section?.lastFocused }
             ?? members[FocusGeometry.entry(from: origin, direction, among: members.map(\.frame)) ?? 0]
     }
 

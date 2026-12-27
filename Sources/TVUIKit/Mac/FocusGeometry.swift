@@ -84,8 +84,8 @@ enum FocusGeometry {
     /// there too, else just far enough. An item too long for the margin is centred, or shows from its start.
     /// The first and last things to focus bring whatever is above or below them into view. `inset` is what
     /// covers the page's start.
-    /// A page at its start stays there while `item` and its lift fit, unlike tvOS, since any scroll hides the
-    /// tab bar.
+    /// A page at its start stays there while a card and its lift fit, unlike tvOS, since any scroll hides the
+    /// tab bar. A list row, shorter than the margin, moves the page as on tvOS, so the next rows show.
     /// A row (`snaps` false) only ever moves just far enough.
     static func offset(showing item: ClosedRange<CGFloat>, margin: CGFloat, from offset: CGFloat,
                        viewport: CGFloat, content: ClosedRange<CGFloat>, inset: CGFloat = 0, snaps: Bool = true,
@@ -94,13 +94,15 @@ enum FocusGeometry {
         if isFirst, item.upperBound <= first + viewport { return first }
         if isLast, item.lowerBound >= last + inset { return last }
         let fitsAtStart = item.lowerBound >= first && item.upperBound + 40 <= first + viewport
-        if snaps, fitsAtStart, offset < first + 1 { return first }
+        let isRow = item.upperBound - item.lowerBound < margin
+        let start = isRow ? max(first, item.upperBound + margin - viewport) : first
+        if snaps, fitsAtStart, offset < first + 1 { return min(start, last) }
         let room = viewport - (item.upperBound - item.lowerBound)
         guard room > 0 else { return min(max(item.lowerBound, first), last) }
         let margin = min(margin, room / 2)
         let snaps = snaps && !(item.lowerBound >= offset && item.upperBound <= offset + viewport)
         if item.lowerBound - margin < offset {
-            let rest = snaps && fitsAtStart ? first : item.lowerBound - margin
+            let rest = snaps && fitsAtStart ? start : item.lowerBound - margin
             return min(max(rest, first), last)
         }
         if item.upperBound + margin > offset + viewport {

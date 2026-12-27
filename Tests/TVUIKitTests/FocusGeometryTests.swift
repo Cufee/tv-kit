@@ -58,6 +58,9 @@ func pagesRestWhereTVOSRestsThem(item: ClosedRange<Double>, before: Double, afte
     #expect(rest(722...1034.5, from: 0) == 0)
     // Coming up from the next shelf, and asked again once the page is there.
     #expect(rest(722...1034.5, from: rest(722...1034.5, from: 1002.5)) == 0)
+    // A list row leaves room for the ones after it, from either side.
+    #expect(rest(934...1000, from: 0) == 100)
+    #expect(rest(934...1000, from: 1500) == 100)
     // Too low for its lift, so not from the start, and asked again it stays.
     #expect(rest(722...1060, from: 0) == 160)
     #expect(rest(722...1060, from: rest(722...1060, from: 1002.5)) == rest(722...1060, from: 1002.5))
