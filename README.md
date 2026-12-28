@@ -60,6 +60,16 @@ struct WatchView: View {
 
 The player handles remote input on tvOS, and on a Mac inside `TVAppWindow`. Run `swift test` on macOS to test both products.
 
+### Play every video at the same loudness
+
+[PlaybackLoudness](Sources/TVPlayerKit/PlaybackLoudness.swift) turns a video's loudness in LUFS into one fixed gain in dB. It aims for −23 LUFS and never boosts. Set the gain once per video and keep it through stalls, retries and seeks:
+
+```swift
+player.volumeGain = PlaybackLoudness.gain(for: loudness)
+```
+
+If your source doesn't state a loudness, measure it with [LoudnessMeter](Sources/TVPlayerKit/LoudnessMeter.swift), which takes decoded samples. For a long video, measure 24 excerpts of 5 seconds spread over its length and call `endExcerpt()` after each. The opening minutes alone can be off by 9 dB.
+
 ## Run on a Mac connected to a TV
 
 On macOS the kit draws tvOS's controls at tvOS's sizes, for a Mac that fills a 1920 × 1080 point display and is used with a remote. Open the window from your app delegate instead of a SwiftUI scene:
