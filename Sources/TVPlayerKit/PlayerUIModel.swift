@@ -850,7 +850,7 @@ public final class PlayerUIModel {
             // and releasing commits once. Back cancels.
             // A hold inside a preview the viewer opened with clicks only moves that preview: Select
             // still commits it and Back still returns to where they paused.
-            scanBeganPreview = !isScrubbing
+            if scanDirection == 0 { scanBeganPreview = !isScrubbing }
             if !isScrubbing {
                 if !engine.isPaused { implicitResume = .scan }
                 beginScrub()

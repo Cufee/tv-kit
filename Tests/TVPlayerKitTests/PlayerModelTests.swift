@@ -214,6 +214,20 @@ final class PlayerModelTests: XCTestCase {
         XCTAssertFalse(session.fake.isPaused, "Back from a scan begun while playing plays on")
     }
 
+    /// Left held and then Right too, on a keyboard or controller: the preview is still the hold's own.
+    func testASecondHoldKeepsTheFirstOnesPreview() async throws {
+        let session = FakeSession()
+        let model = PlayerUIModel(session: session)
+        model.handle(.showHUD)
+        model.handle(.scanBegin(direction: -1))
+        model.handle(.scanBegin(direction: 1))
+        model.handle(.scanEnd)
+        model.handle(.scanEnd)
+        XCTAssertFalse(model.isScrubbing)
+        XCTAssertFalse(session.fake.isPaused)
+        XCTAssertEqual(session.fake.seeks.count, 1)
+    }
+
     /// The preview picture shows only while Left or Right is held: never for a click, a paused click
     /// preview, or after the hold is let go.
     func testSeekPreviewShowsOnlyWhileHolding() async throws {
