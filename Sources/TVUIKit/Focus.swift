@@ -137,16 +137,13 @@ public extension View {
         focused(binding, equals: value)
         #else
         focused(binding, equals: value)
-            .modifier(DefaultFocus(value: Optional(value)))
+            .modifier(DefaultFocus(value: value))
         #endif
     }
 
+    /// To start a page here on the Mac, add `tvDefaultFocus()`: `tvDefaultFocus(_:_:)` only finds controls by value.
     func tvFocused(_ binding: FocusState<Bool>.Binding) -> some View {
-        #if os(tvOS)
         focused(binding)
-        #else
-        focused(binding).modifier(DefaultFocus(value: true))
-        #endif
     }
 }
 
@@ -170,7 +167,7 @@ private struct DefaultFocus<Value: Hashable>: ViewModifier {
 
     func body(content: Content) -> some View {
         content.transformEnvironment(\.controlActions) {
-            if defaultValue == AnyHashable(value) { $0.prefersDefaultFocus = true }
+            if defaultValue == AnyHashable(Optional(value)) { $0.prefersDefaultFocus = true }
         }
     }
 }

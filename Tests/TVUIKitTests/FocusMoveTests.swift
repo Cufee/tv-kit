@@ -205,6 +205,52 @@ struct FocusMoveTests {
         await page.close()
     }
 
+    /// A link that arrives while a sheet is open on another tab: focusing the old tab would select it again.
+    @Test(.timeLimit(.minutes(1)), arguments: [0, 100]) func aLinkKeepsTheTabItOpens(pushDelay: Int) async throws {
+        let app = Linked()
+        let page = await FocusPage { LinkedApp(app: app) }
+        #expect(page.focus == "page0")
+        await page.send(.back)
+        await page.send(.right)
+        await page.send(.right)
+        #expect(app.tab == 2)
+        await page.press(.down)
+        #expect(page.focus == "page2")
+        app.sheet = 2
+        await page.wait(for: "inSheet")
+
+        TVAppWindow.dismissPresentations()
+        app.tab = 0
+        if pushDelay > 0 { try await Task.sleep(for: .milliseconds(pushDelay)) }
+        app.path = [7]
+        await page.wait(for: "linked")
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(app.tab == 0)
+        #expect(page.focus == "linked")
+        await page.close()
+    }
+
+    @Observable final class Linked {
+        var tab = 0
+        var path: [Int] = []
+        /// The tab with a sheet open.
+        var sheet: Int?
+    }
+
+    private struct LinkedApp: View {
+        @Bindable var app: Linked
+        var body: some View {
+            TVTabView(selection: $app.tab, tabs: (0..<3).map { TVTab("Tab \($0)", systemImage: "house", id: $0) }) { tab in
+                if tab == 0 {
+                    TVNavigationStack(path: $app.path) { Stop("page0", 260, 66) } destination: { _ in Stop("linked", 260, 66) }
+                } else {
+                    Stop("page\(tab)", 260, 66)
+                        .tvSheet(isPresented: Binding(get: { app.sheet == tab }, set: { if !$0 { app.sheet = nil } })) { Stop("inSheet", 260, 66) }
+                }
+            }
+        }
+    }
+
     @Observable final class Shown {
         var sheet = false
         var nested = false

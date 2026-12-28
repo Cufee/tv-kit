@@ -720,9 +720,11 @@ public final class TVFocusEngine {
             return
         }
         refreshFrames(all)
-        // Leaving a layer returns to what had focus under it, as Back from a page does.
+        // Leaving a layer returns to what had focus under it, as Back from a page does. Never to a tab when that
+        // was on a page: the page is gone, as when a link opened another, and focusing a tab selects it.
+        let isFromPage = isReturning || history.last { $0.value?.layer == layer }?.value?.isNavigation == false
         if isReturning || layer < focused?.layer ?? lostLayer,
-           let back = (history + [returnTarget].compactMap { $0 }).last(where: { entry in all.contains { $0 === entry.value && !(isReturning && $0.isNavigation) } })?.value {
+           let back = (history + [returnTarget].compactMap { $0 }).last(where: { entry in all.contains { $0 === entry.value && !(isFromPage && $0.isNavigation) } })?.value {
             awaitsDefault = false
             focus(back)
             return
