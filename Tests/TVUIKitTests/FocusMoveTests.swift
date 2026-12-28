@@ -92,6 +92,43 @@ struct FocusMoveTests {
         #expect(page.focus == "card3")
         await page.close()
     }
+
+    /// What a link does before it opens its page: nothing may stay above the page.
+    @Test(.timeLimit(.minutes(1))) func dismissingClosesNestedSheetsAndMenus() async throws {
+        let shown = Shown()
+        let page = await FocusPage { Sheets(shown: shown) }
+        await page.press(.down)
+        #expect(page.focus == "opener")
+        shown.sheet = true
+        await page.wait(for: "inSheet")
+        shown.nested = true
+        await page.wait(for: "inNested")
+        TVPresenter.shared.openMenu([TVMenuAction(title: "Remove") {}], under: TVFocusEngine.shared.focused)
+        #expect(TVPresenter.shared.menu != nil)
+
+        TVAppWindow.dismissPresentations()
+        #expect(TVPresenter.shared.menu == nil)
+        #expect(!shown.sheet && !shown.nested)
+        await page.wait(for: "opener")
+        #expect(page.focus == "opener")
+        #expect(TVPresenter.shared.presentations.isEmpty)
+        await page.close()
+    }
+
+    @Observable final class Shown {
+        var sheet = false
+        var nested = false
+    }
+
+    private struct Sheets: View {
+        @Bindable var shown: Shown
+        var body: some View {
+            VStack(spacing: 40) { Stop("first", 260, 66); Stop("opener", 260, 66) }
+                .tvSheet(isPresented: $shown.sheet) {
+                    Stop("inSheet", 260, 66).tvSheet(isPresented: $shown.nested) { Stop("inNested", 260, 66) }
+                }
+        }
+    }
 }
 
 private struct Stop: View {
@@ -134,6 +171,10 @@ private final class FocusPage {
         TVFocusEngine.shared.press(button, .down)
         TVFocusEngine.shared.press(button, .up)
         for _ in 0..<100 where focus == before { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    func wait(for name: String) async {
+        for _ in 0..<100 where focus != name { try? await Task.sleep(for: .milliseconds(20)) }
     }
 
     func close() async {

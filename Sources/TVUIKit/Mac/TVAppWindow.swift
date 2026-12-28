@@ -62,6 +62,10 @@ public final class TVAppWindow: NSObject {
         TVRemoteInput.start()
     }
 
+    /// Closes every cover, sheet, dialog and menu. They draw over all pages, so call this before opening
+    /// the page a launcher's link asks for.
+    public static func dismissPresentations() { TVPresenter.shared.dismissAll() }
+
     /// Back at the app's root: quits, so the launcher underneath shows.
     public static func leaveApp() {
         // From the run loop, not the main queue: an app that finishes its work before quitting waits inside

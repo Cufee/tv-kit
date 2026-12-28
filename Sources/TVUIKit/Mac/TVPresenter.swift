@@ -102,6 +102,12 @@ final class TVPresenter {
         withAnimation(TVStyle.focusSpring) { menu?.card?.inMenu = nil }
         withAnimation(.easeOut(duration: 0.2)) { menu = nil }
     }
+
+    /// The top one first, as Back would.
+    func dismissAll() {
+        if menu != nil { closeMenu() }
+        for presentation in presentations.sorted(by: { $0.layer > $1.layer }) { presentation.dismiss() }
+    }
 }
 
 extension View {

@@ -70,7 +70,7 @@ func applicationDidFinishLaunching(_ notification: Notification) {
 }
 ```
 
-`TVAppWindow` covers the display, moves focus, and reads presses as keys: arrows, Return for Select, Escape for Back, Space for Play/Pause, and Menu (key code 110) for holding Select. Back at the root quits the app.
+`TVAppWindow` covers the display, moves focus, and reads presses as keys: arrows, Return for Select, Escape for Back, Space for Play/Pause, and Menu (key code 110) for holding Select. Back at the root quits the app. Before opening the page a launcher’s link asks for, call `TVAppWindow.dismissPresentations()`, or an open sheet or menu covers it.
 
 SwiftUI's own focus, navigation and presentation modifiers don't work with a remote on macOS. Use these in shared views. On tvOS each one is the system's own.
 
