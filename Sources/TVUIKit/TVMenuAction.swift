@@ -55,7 +55,7 @@ public extension View {
     /// doesn't depend on the state its menu reads. Without actions, holding Select does what a press does.
     func tvContextMenu(_ actions: @escaping () -> [TVMenuAction]) -> some View {
         #if os(tvOS)
-        contextMenu { TVMenuRows(actions: actions()) }
+        contextMenu { LazyMenuRows(actions: actions) }
         #else
         transformEnvironment(\.controlActions) { $0.menu = actions }
         #endif
@@ -126,6 +126,12 @@ public extension View {
 }
 
 #if os(tvOS)
+/// SwiftUI builds a context menu's content with the control it is on, but this body only when the menu opens.
+private struct LazyMenuRows: View {
+    let actions: () -> [TVMenuAction]
+    var body: some View { TVMenuRows(actions: actions()) }
+}
+
 private struct TVMenuRows: View {
     let actions: [TVMenuAction]
 

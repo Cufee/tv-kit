@@ -47,7 +47,7 @@ struct Landing: CustomTestStringConvertible {
             sections: [rect(950, 240, 900, 300)],
             items: [(rect(1500, 400, 300, 100), [0])], lands: nil),
     Landing(testDescription: "our own section has no say",
-            home: [0], sections: [rect(0, 100, 1920, 700)],
+            home: [0], sections: [rect(0, 260, 1920, 700)],
             items: [(rect(100, 400, 300, 150), [0])], lands: nil),
     Landing(testDescription: "nor does it hold us",
             home: [0], sections: [rect(0, 100, 1920, 900)],
@@ -56,7 +56,7 @@ struct Landing: CustomTestStringConvertible {
             items: [(rect(1200, 240, 200, 150), []), (rect(1500, 100, 300, 150), [])], lands: 0),
     Landing(testDescription: "Right: a full-height section gives its first column, closest by height", direction: .right,
             sections: [rect(1300, 0, 500, 1080)],
-            items: [(rect(1350, 900, 300, 100), [0]), (rect(1350, 500, 300, 100), [0])], lands: 1),
+            items: [(rect(1350, 900, 200, 100), [0]), (rect(1350, 500, 200, 100), [0]), (rect(1580, 300, 200, 100), [0])], lands: 1),
 ])
 func focusLandsWhereTVOSPutsIt(_ landing: Landing) {
     let origin = FocusGeometry.Item(frame: rect(800, 100, 300, 150), sections: landing.home)

@@ -48,8 +48,11 @@ public struct TVTabView<ID: Hashable, Page: View>: View {
             // From just under the bar, so that Down reaches a page with nothing right below the tab.
             ViewAnchor { pages.anchor = $0 }
                 .padding(.top, TVTabBarMetrics.top + TVTabBarMetrics.height - TVStyle.safeArea.top)
-            ForEach(tabs.filter { opened.contains($0.id) || $0.id == selection }) { tab in
-                ActivePage(isShowing: tab.id == selection, content: page(tab.id))
+            // In a stack of their own, so that one answer comes back from all pages, not one from each.
+            ZStack {
+                ForEach(tabs.filter { opened.contains($0.id) || $0.id == selection }) { tab in
+                    ActivePage(isShowing: tab.id == selection, content: page(tab.id))
+                }
             }
             .safeAreaPadding(.top, TVTabBarMetrics.pageTop - TVStyle.safeArea.top)
             .environment(\.focusSection, pages)

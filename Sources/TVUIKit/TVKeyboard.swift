@@ -34,9 +34,12 @@ public struct TVTextField: View {
     #else
     @State private var field = EntryField()
     @State private var isTyping = false
+    @Environment(\.tvFocusActive) private var isActive
+    @Environment(\.tvFocusLayer) private var layer
 
     public var body: some View {
         let _ = (field.title, field.text, field.isSecure) = (title, $text, isSecure)
+        let _ = (field.isActive, field.layer) = (isActive, layer)
         Button { isTyping = true } label: {
             Text(text.isEmpty ? title : isSecure ? EntryField.dots(text) : text).lineLimit(1)
         }
@@ -60,12 +63,15 @@ private final class EntryField {
     var title = ""
     var text = Binding.constant("")
     var isSecure = false
+    /// False on a page that another one hides.
+    var isActive = true
+    var layer = 0
     weak var anchor: NSView?
 
     /// `field` and those under it, in order.
     static func from(_ field: EntryField) -> [EntryField] {
         func top(_ field: EntryField) -> CGFloat { field.anchor.map { TVFocusEngine.frame(of: $0).minY } ?? .infinity }
-        let sorted = all.filter { $0.anchor?.window != nil }.sorted { top($0) < top($1) }
+        let sorted = all.filter { $0.anchor?.window != nil && $0.isActive && $0.layer == field.layer }.sorted { top($0) < top($1) }
         return Array(sorted.drop { $0 !== field })
     }
 
@@ -147,6 +153,7 @@ private struct TextEntry: View {
                     .background(.white.opacity(0.03), in: Capsule())
                     .padding(.top, 70)
                 KeyRow(keys: layout.keys, showsLayoutKey: false, pitch: 54, text: $text, layout: $layout, firstKey: $firstKeyHasFocus)
+                    .modifier(EntryRow())
                     .padding(.top, 32)
                 HStack(spacing: 0) {
                     ForEach(Array("1234567890.-_!@#$%^&*"), id: \.self) { key in
@@ -155,6 +162,7 @@ private struct TextEntry: View {
                 }
                 // The system's row is as wide as if it had a key more.
                 .padding(.trailing, 22)
+                .modifier(EntryRow())
                 .padding(.top, 14)
                 HStack(spacing: 0) {
                     ForEach([KeyLayout.upper, .lower, .symbols], id: \.self) { choice in
@@ -162,9 +170,11 @@ private struct TextEntry: View {
                     }
                 }
                 .background(.white.opacity(0.2), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .modifier(EntryRow())
                 .padding(.top, 24)
                 Button(isLast ? "done" : "next", action: finish)
                     .tvButtonStyle(FinishStyle())
+                    .modifier(EntryRow())
                     .padding(.top, 112)
                 Spacer(minLength: 0)
             }
@@ -177,6 +187,11 @@ private struct TextEntry: View {
             .modifier(TypedText(text: $text))
         }
     }
+}
+
+/// Reached from every key above and below, though the rows are centered and differ in width.
+private struct EntryRow: ViewModifier {
+    func body(content: Content) -> some View { content.frame(maxWidth: .infinity).tvFocusSection() }
 }
 
 private struct LayoutStyle: ButtonStyle {
@@ -499,13 +514,16 @@ private struct WordStyle: ButtonStyle {
     }
 }
 
-/// A real keyboard types into `text` while this shows.
+/// A real keyboard types into `text` while this shows and nothing covers it.
 private struct TypedText: ViewModifier {
     @Binding var text: String
     @Environment(\.tvFocusActive) private var isActive
+    @Environment(\.tvFocusLayer) private var layer
     @State private var id = UUID()
-    /// Whose text typing goes to: a page that opens takes it before the one it covers gives it up.
-    @MainActor private static var owner: UUID?
+
+    private struct Listener { let id: UUID, layer: Int, type: (String) -> Void }
+    /// The newest last: a page that opens starts listening before the one it hides stops.
+    @MainActor private static var listeners: [Listener] = []
 
     func body(content: Content) -> some View {
         content
@@ -514,20 +532,22 @@ private struct TypedText: ViewModifier {
     }
 
     private func listen() {
-        Self.owner = id
-        TVRemoteInput.onText = { typed in
+        stop()
+        Self.listeners.append(Listener(id: id, layer: layer) { typed in
             if typed == "\u{7f}" {
                 if !text.isEmpty { text.removeLast() }
             } else if !typed.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
                 text += typed
             }
+        })
+        TVRemoteInput.onText = { typed in
+            Self.listeners.last { $0.layer == TVFocusEngine.shared.topLayer }?.type(typed)
         }
     }
 
     private func stop() {
-        guard Self.owner == id else { return }
-        Self.owner = nil
-        TVRemoteInput.onText = nil
+        Self.listeners.removeAll { $0.id == id }
+        if Self.listeners.isEmpty { TVRemoteInput.onText = nil }
     }
 }
 #endif

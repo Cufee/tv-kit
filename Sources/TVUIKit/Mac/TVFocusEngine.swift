@@ -487,6 +487,8 @@ public final class TVFocusEngine {
                 section.entry == nil || section.entry == direction || sections.contains { $0 === section }
             }
         }
+        // Only Down leaves the tab bar. A page may start behind it.
+        if current.actions.isNavigation, direction != .down { others = others.filter(\.actions.isNavigation) }
         if let container {
             others = others.filter { $0.anchor?.isDescendant(of: container) ?? false }
         }
@@ -509,11 +511,12 @@ public final class TVFocusEngine {
     /// Where focus lands when a move from `current` reaches `control`: at the entry its section names, or where a
     /// sidebar was left.
     private func entry(for control: FocusControl, from current: FocusControl, among others: [FocusControl]) -> FocusControl {
-        // One that owns the entries inside it decides alone, so moves within it have no entry.
-        let owner = control.sections.lastIndex(where: \.ownsNestedEntries) ?? 0
-        for section in control.sections.dropFirst(owner) where !current.sections.contains(where: { $0 === section }) {
+        let entered = control.sections.filter { section in !current.sections.contains { $0 === section } }
+        // Entries belong to the nearest section that owns them, and the outermost one entered decides.
+        let isOwned = control.sections.contains(where: \.ownsNestedEntries)
+        for section in isOwned ? entered.filter(\.ownsNestedEntries).reversed() : entered {
             let members = others.filter { other in
-                section.ownsNestedEntries ? other.sections.contains { $0 === section } : other.section === section
+                (section.ownsNestedEntries ? other.sections.first(where: \.ownsNestedEntries) : other.section) === section
             }
             if let entry = members.first(where: \.actions.isSectionEntry)
                 // tvOS returns to the search keyboard at its first letter.

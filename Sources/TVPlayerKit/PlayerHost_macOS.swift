@@ -17,7 +17,7 @@ struct PlayerHostView<Overlay: View>: View {
 
     @Environment(\.tvFocusLayer) private var layer
     @State private var id = UUID()
-    @State private var hold = ArrowHold()
+    @State private var holds = (left: ArrowHold(), right: ArrowHold())
 
     /// An arrow that is down: a scan once it has been held, a skip or a step if it comes up before.
     @MainActor
@@ -34,7 +34,8 @@ struct PlayerHostView<Overlay: View>: View {
         }
         .onAppear { TVFocusEngine.shared.addInterceptor(id, layer: layer, handle) }
         .onDisappear {
-            hold.timer?.cancel()
+            holds.left.timer?.cancel()
+            holds.right.timer?.cancel()
             TVFocusEngine.shared.removeInterceptor(id)
         }
     }
@@ -50,6 +51,7 @@ struct PlayerHostView<Overlay: View>: View {
             return true
         case .left, .right:
             let forward = button == .right
+            let hold = forward ? holds.right : holds.left
             switch phase {
             case .down:
                 hold.isOnTimeline = timelineOwnsArrows()

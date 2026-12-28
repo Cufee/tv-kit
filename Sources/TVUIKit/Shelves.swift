@@ -218,5 +218,6 @@ public struct TVStateMessage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .tvFocusSection()
     }
 }

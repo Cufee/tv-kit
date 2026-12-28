@@ -35,7 +35,7 @@ public struct TVSegmentedPicker<Value: Hashable>: View {
         }
         .frame(height: 84)
         .tvGlass(in: Capsule())
-        .tvFocusSection()
+        .tvFocusSection(ownsNestedEntries: true)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
         #endif

@@ -72,6 +72,96 @@ struct FocusMoveTests {
         await page.close()
     }
 
+    /// Its own entry counts for the header, and the picker's only for the picker.
+    @Test(.timeLimit(.minutes(1))) func anOwnerInsideAnOwnerKeepsItsOwnEntries() async throws {
+        let choice = Choice()
+        choice.value = 3
+        let page = await FocusPage { Header(choice: choice) }
+        #expect(page.focus == "play")
+        for _ in 0..<4 {
+            await page.send(.down)
+            #expect(choice.value == 3)
+            await page.press(.down)
+            #expect(page.focus == "below")
+            await page.press(.up)
+            #expect(page.focus == "play")
+        }
+        await page.close()
+    }
+
+    /// The rows are centered and the first key is far left of the buttons under it.
+    @Test(.timeLimit(.minutes(1))) func downReachesTheEndOfTextEntry() async throws {
+        let choice = Choice()
+        let page = await FocusPage {
+            VStack(spacing: 40) { Stop("first", 260, 66); TVTextField("Name", text: Bindable(choice).text) }
+        }
+        #expect(page.focus == "first")
+        await page.send(.down)
+        await page.send(.select)
+        #expect(TVPresenter.shared.presentations.count == 1)
+        await page.send(.select)
+        for _ in 0..<3 { await page.send(.down) }
+        await page.send(.select)
+        for _ in 0..<100 where !TVPresenter.shared.presentations.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
+        #expect(TVPresenter.shared.presentations.isEmpty)
+        #expect(choice.text == "a")
+        await page.close()
+    }
+
+    /// The page may start behind the bar.
+    @Test(.timeLimit(.minutes(1))) func onlyDownLeavesTheTabBar() async throws {
+        let choice = Choice()
+        let page = await FocusPage {
+            TVTabView(selection: Bindable(choice).value, tabs: (0..<3).map { TVTab("Tab \($0)", systemImage: "house", id: $0) }) { tab in
+                Stop("hero\(tab)", 1920, 700).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).ignoresSafeArea()
+            }
+        }
+        #expect(page.focus == "hero0")
+        await page.send(.back)
+        for tab in [1, 2] {
+            await page.send(.right)
+            #expect(choice.value == tab)
+        }
+        await page.send(.left)
+        #expect(choice.value == 1)
+        await page.press(.down)
+        #expect(page.focus == "hero1")
+        await page.close()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aMessagesButtonIsReachedFromTheSide() async throws {
+        let page = await FocusPage {
+            VStack(alignment: .leading, spacing: 40) {
+                Stop("first", 160, 66)
+                TVStateMessage(symbol: "tv", title: "Nothing here", actionTitle: "Try Again") { FocusPage.showing?.focus = "tried" }
+            }
+        }
+        #expect(page.focus == "first")
+        await page.send(.down)
+        await page.press(.select)
+        #expect(page.focus == "tried")
+        await page.close()
+    }
+
+    @Observable final class Choice {
+        var value = 0
+        var text = ""
+    }
+
+    private struct Header: View {
+        @Bindable var choice: Choice
+        var body: some View {
+            VStack(alignment: .leading, spacing: 40) {
+                VStack(alignment: .leading, spacing: 40) {
+                    Stop("play", 260, 66).tvSectionEntry(true)
+                    TVSegmentedPicker("Season", selection: $choice.value, options: (1...5).map { ($0, "Season \($0)") }).fixedSize()
+                }
+                .tvFocusSection(ownsNestedEntries: true)
+                Stop("below", 260, 66).tvFocusRow()
+            }
+        }
+    }
+
     /// A grid that starts at its first card does so only for a move from outside it.
     @Test(.timeLimit(.minutes(1))) func movesInsideAGridKeepTheirColumn() async throws {
         struct Card: Identifiable { let id: Int }
@@ -171,6 +261,13 @@ private final class FocusPage {
         TVFocusEngine.shared.press(button, .down)
         TVFocusEngine.shared.press(button, .up)
         for _ in 0..<100 where focus == before { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    /// For controls that don't report their focus.
+    func send(_ button: TVRemoteButton) async {
+        TVFocusEngine.shared.press(button, .down)
+        TVFocusEngine.shared.press(button, .up)
+        try? await Task.sleep(for: .milliseconds(700))
     }
 
     func wait(for name: String) async {

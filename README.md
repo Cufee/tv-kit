@@ -58,7 +58,7 @@ struct WatchView: View {
 }
 ```
 
-The player handles remote input on both platforms. Run `swift test` on macOS to test both products.
+The player handles remote input on tvOS, and on a Mac inside `TVAppWindow`. Run `swift test` on macOS to test both products.
 
 ## Run on a Mac connected to a TV
 
