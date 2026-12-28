@@ -8,12 +8,12 @@ SwiftUI components for tvOS 27 and macOS 26. **TVUIKit** provides focusable card
 
 ## Add the package
 
-In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/Cufee/tv-kit.git`. Select **Exact Version** `0.4.1`. Link `TVUIKit` for browsing or `TVPlayerKit` for both. Importing `TVPlayerKit` also imports `TVUIKit`.
+In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/Cufee/tv-kit.git`. Select **Exact Version** `0.4.2`. Link `TVUIKit` for browsing or `TVPlayerKit` for both. Importing `TVPlayerKit` also imports `TVUIKit`.
 
 With Swift Package Manager, set `platforms: [.tvOS("27.0"), .macOS("26.0")]` in your manifest, keeping the platforms you support. Add this entry to your package’s `dependencies`:
 
 ```swift
-.package(url: "https://github.com/Cufee/tv-kit.git", exact: "0.4.1")
+.package(url: "https://github.com/Cufee/tv-kit.git", exact: "0.4.2")
 ```
 
 Then add the product to your app target’s `dependencies`:
@@ -60,15 +60,17 @@ struct WatchView: View {
 
 The player handles remote input on tvOS, and on a Mac inside `TVAppWindow`. Run `swift test` on macOS to test both products.
 
-### Play every video at the same loudness
+### Play every video at a similar volume
 
-[PlaybackLoudness](Sources/TVPlayerKit/PlaybackLoudness.swift) turns a video's loudness in LUFS into one fixed gain in dB. It aims for −23 LUFS and never boosts. Set the gain once per video and keep it through stalls, retries and seeks:
+[PlaybackLoudness](Sources/TVPlayerKit/PlaybackLoudness.swift) turns a video's loudness and peak into one fixed gain in dB, so its dynamics stay unchanged. It aims for −20 LUFS and raises a quiet video only until its peaks reach −1 dBTP. Without a peak, it only turns videos down. Set the gain once per video and keep it through stalls, retries and seeks:
 
 ```swift
-player.volumeGain = PlaybackLoudness.gain(for: loudness)
+player.volumeGain = PlaybackLoudness.gain(for: loudness, peak: truePeak)
 ```
 
-If your source doesn't state a loudness, measure it with [LoudnessMeter](Sources/TVPlayerKit/LoudnessMeter.swift), which takes decoded samples. For a long video, measure 24 excerpts of 5 seconds spread over its length and call `endExcerpt()` after each. The opening minutes alone can be off by 9 dB.
+If your source doesn't state these, measure them with [LoudnessMeter](Sources/TVPlayerKit/LoudnessMeter.swift), which takes decoded samples. For a long video, 24 excerpts of 5 seconds spread over its length give the loudness within 2 dB. Call `endExcerpt()` after each.
+
+Excerpts miss the highest peak: 24 were up to 7 dB low in tests with 16 films. Before you raise a video, read all of its audio, or read 5 seconds in every 20 and add 4 dB to the peak. That kept 97% of raises below −1 dBTP, and none clipped.
 
 ## Run on a Mac connected to a TV
 
