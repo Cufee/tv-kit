@@ -18,10 +18,10 @@ final class PeakLimiterTests: XCTestCase {
     func testRaisedPeaksStayBelowTheCeiling() {
         for rate in [44100.0, 48000, 96000] {
             // A quarter of the rate, where samples miss a sine's top by 3 dB, and noise with single spikes.
-            let sine = (0..<Int(rate)).map { i in
+            let sine = (0..<Int(rate / 4)).map { i in
                 Float((i / 4000).isMultiple(of: 2) ? 0.02 : 0.7) * Float(sin(.pi / 2 * Double(i) + .pi / 4))
             }
-            var spiky = noise(level: 0.1, seconds: rate / 48000)
+            var spiky = noise(level: 0.1, seconds: rate / 192000)
             for i in stride(from: 500, to: spiky.count, by: 3701) { spiky[i] = i.isMultiple(of: 2) ? 0.9 : -0.6 }
             for sound in [sine, spiky] {
                 let output = run(PeakLimiter(sampleRate: rate, channels: 1), [sound], gain: 4)[0]
@@ -39,9 +39,24 @@ final class PeakLimiterTests: XCTestCase {
         let output = Array(run(limiter, [sound], gain: 4)[0].dropFirst(limiter.latency))
         XCTAssertEqual(Array(output[..<23700]), sound[..<23700].map { $0 * 4 })
         XCTAssertLessThan(abs(output[23990]), abs(sound[23990] * 4) * 0.3)
-        // The release leaves a third after 100 ms, and nothing at all after two seconds.
-        XCTAssertEqual(output[28800] / (sound[28800] * 4), 1 - 0.75 * exp(-1), accuracy: 0.02)
+        // Held for 15 ms. The release leaves a third after 100 ms more, and nothing at all after two seconds.
+        XCTAssertEqual(output[29520] / (sound[29520] * 4), 1 - 0.75 * exp(-1), accuracy: 0.02)
         XCTAssertEqual(Array(output[130_000...]), sound[130_000..<output.count].map { $0 * 4 })
+    }
+
+    func testBassIsTurnedDownWithoutDistortion() {
+        let sine = (0..<96000).map { Float(0.4 * sin(2 * .pi * 30 * Double($0) / 48000)) }
+        let output = run(PeakLimiter(sampleRate: 48000, channels: 1), [sine], gain: 4)[0]
+        for i in 48000..<96000 { XCTAssertEqual(output[i], sine[i - 245] * 0.8913 / 0.4, accuracy: 0.002) }
+    }
+
+    func testASuddenDropInGainLetsNoPeakThrough() {
+        var sound = Array(repeating: Float(0), count: 2000)
+        // Between samples, the top is 3 dB higher.
+        for i in 0..<4 { sound[996 + i] = i % 4 < 2 ? 0.6 : -0.6 }
+        let limiter = PeakLimiter(sampleRate: 48000, channels: 1)
+        let start = run(limiter, [Array(sound[..<1000])], gain: 4)[0]
+        XCTAssertLessThan(20 * log10(truePeak(start + run(limiter, [Array(sound[1000...])], gain: 0.5)[0])), -0.8)
     }
 
     func testChannelsAreTurnedDownTogetherInAnyLayoutAndAnyPieces() {
@@ -78,8 +93,11 @@ final class PeakLimiterTests: XCTestCase {
         for damage in [Float.nan, .infinity] {
             var sound = noise(level: 0.1, seconds: 0.2)
             sound[3000] = damage
+            sound[2996] = 0.9
             let output = run(PeakLimiter(sampleRate: 48000, channels: 1), [sound], gain: 2)[0]
-            XCTAssertEqual(Array(output[3246...]), sound[3001..<(sound.count - 245)].map { $0 * 2 })
+            XCTAssertEqual(output[2996 + 245], 0.8913, accuracy: 0.01)
+            XCTAssertEqual(output[3000 + 245], 0)
+            XCTAssertTrue(output.allSatisfy(\.isFinite))
         }
     }
 

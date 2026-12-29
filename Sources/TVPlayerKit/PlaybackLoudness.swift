@@ -9,8 +9,8 @@ public enum PlaybackLoudness {
     public static let target = -20.0
     /// The true peak a raised video may reach, in dBTP.
     public static let ceiling = -1.0
-    /// Beyond this, a video is mostly near silence or noise.
-    static let highestGain = 12.0
+    /// Quieter than any film we measured needs. Beyond this, a video is mostly near silence or noise.
+    static let highestGain = 15.0
 
     /// The gain in dB for a video of this integrated loudness in LUFS.
     public static func gain(for loudness: Double) -> Double {

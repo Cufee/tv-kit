@@ -5,6 +5,7 @@ import Foundation
 ///
 /// It sees a peak coming, turns all channels down together just before it, and lets go within a few tenths of a
 /// second. Sound that isn't raised is never limited: a gain of 1 passes every sample as it is, only `latency` late.
+/// Samples that aren't numbers, as from a damaged file, become silence.
 ///
 /// Call `process` and `reset` from one thread at a time. They don't allocate or lock, so an audio thread can.
 public final class PeakLimiter: @unchecked Sendable {
@@ -81,7 +82,10 @@ private struct State {
     let recent: UnsafeMutablePointer<Float>
     var recentAt = 0
 
-    /// The lowest of the last `attack + 1` levels: a queue of candidates, each lower than the ones before it.
+    /// How many frames a level counts. Longer than half a wave of the deepest bass, which would be distorted if the
+    /// gain recovered between its peaks.
+    let hold: Int
+    /// The lowest of the last `hold` levels: a queue of candidates, each lower than the ones before it.
     let lows: UnsafeMutablePointer<(level: Int64, frame: Int)>
     var lowsStart = 0, lowsCount = 0
     var frame = 0
@@ -93,10 +97,13 @@ private struct State {
 
     var gain: Float = 1, target: Float = 1, slope: Float = 0
     var slopeLeft = 0
+    /// Frames until the last raised sample has left `recent`.
+    var raisedLeft = 0
     var isFresh = true
 
     init(attack: Int, latency: Int, channels: Int, release: Double) {
         self.attack = attack
+        hold = attack * 4 + 1
         self.latency = latency
         self.channels = channels
         self.release = release
@@ -104,7 +111,7 @@ private struct State {
         strides = .allocate(capacity: channels)
         held = .allocate(capacity: latency * channels)
         recent = .allocate(capacity: 2 * Interpolation.taps * channels)
-        lows = .allocate(capacity: attack + 1)
+        lows = .allocate(capacity: hold)
         levels = .allocate(capacity: attack)
         sum = Int64(attack) * Self.one
         clear()
@@ -148,14 +155,16 @@ private struct State {
             slopeLeft -= 1
             gain = slopeLeft == 0 ? target : gain + slope
         }
+        raisedLeft = gain > 1 ? Interpolation.taps : max(0, raisedLeft - 1)
         var peak: Float = 0
         for channel in 0..<channels {
-            let sample = samples[channel].pointee * gain
+            let raised = samples[channel].pointee * gain
+            let sample = raised.isFinite ? raised : 0
             let old = held + heldAt * channels + channel
             let history = recent + channel * 2 * Interpolation.taps + recentAt
             history[0] = sample
             history[Interpolation.taps] = sample
-            if gain > 1 { peak = max(peak, Interpolation.peak(of: history + 1)) }
+            if raisedLeft > 0 { peak = max(peak, Interpolation.peak(of: history + 1)) }
             samples[channel].pointee = old.pointee
             old.pointee = sample
         }
@@ -172,13 +181,12 @@ private struct State {
     }
 
     private mutating func follow(_ wanted: Int64) {
-        let size = attack + 1
-        if lowsCount > 0, lows[lowsStart].frame <= frame - size {
-            lowsStart = (lowsStart + 1) % size
+        if lowsCount > 0, lows[lowsStart].frame <= frame - hold {
+            lowsStart = (lowsStart + 1) % hold
             lowsCount -= 1
         }
-        while lowsCount > 0, lows[(lowsStart + lowsCount - 1) % size].level >= wanted { lowsCount -= 1 }
-        lows[(lowsStart + lowsCount) % size] = (wanted, frame)
+        while lowsCount > 0, lows[(lowsStart + lowsCount - 1) % hold].level >= wanted { lowsCount -= 1 }
+        lows[(lowsStart + lowsCount) % hold] = (wanted, frame)
         lowsCount += 1
         frame += 1
 
@@ -213,8 +221,6 @@ private enum Interpolation {
         points += SIMD4(-0.0266113281250, -0.0582275390625, -0.0517578125000, -0.0196533203125) * samples[9]
         points += SIMD4(0.0148925781250, 0.0330810546875, 0.0292968750000, 0.0109863281250) * samples[10]
         points += SIMD4(-0.0083007812500, -0.0189208984375, -0.0291748046875, 0.0017089843750) * samples[11]
-        let highest = max(max(points.max(), -points.min()), max(abs(samples[5]), abs(samples[6])))
-        // A damaged file can decode to samples that aren't numbers.
-        return highest.isFinite ? highest : 0
+        return max(max(points.max(), -points.min()), max(abs(samples[5]), abs(samples[6])))
     }
 }

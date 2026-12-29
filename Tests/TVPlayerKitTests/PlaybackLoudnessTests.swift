@@ -3,7 +3,7 @@ import XCTest
 
 final class PlaybackLoudnessTests: XCTestCase {
     func testVideosMeetAtTheTarget() {
-        for (loudness, gain) in [(-14.0, -6.0), (-20, 0), (-26, 6), (-60, 12), (-.infinity, 0), (.nan, 0)] {
+        for (loudness, gain) in [(-14.0, -6.0), (-20, 0), (-26, 6), (-60, 15), (-.infinity, 0), (.nan, 0)] {
             XCTAssertEqual(PlaybackLoudness.gain(for: loudness), gain, "\(loudness) LUFS")
         }
     }
