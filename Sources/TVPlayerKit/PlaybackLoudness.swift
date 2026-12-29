@@ -17,4 +17,10 @@ public enum PlaybackLoudness {
         // Silence has no loudness.
         loudness.isFinite ? min(target - loudness, highestGain) : 0
     }
+
+    /// The gain in dB where no `PeakLimiter` can be used: a video is raised only as far as its true peak allows.
+    /// - Parameter peak: In dBTP. Nil when unknown: the video isn't raised.
+    public static func gain(for loudness: Double, peak: Double?) -> Double {
+        min(gain(for: loudness), peak.map { max(0, ceiling - $0) } ?? 0)
+    }
 }

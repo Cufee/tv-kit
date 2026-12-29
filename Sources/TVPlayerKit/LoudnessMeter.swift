@@ -1,6 +1,7 @@
+import Accelerate
 import Foundation
 
-/// Integrated loudness by ITU-R BS.1770-4, of a whole video or of excerpts from it.
+/// Integrated loudness and true peak by ITU-R BS.1770-4, of a whole video or of excerpts from it.
 public struct LoudnessMeter: Sendable {
     /// What a channel's sound counts for.
     public enum Channel: Sendable {
@@ -31,6 +32,9 @@ public struct LoudnessMeter: Sendable {
     /// The last four tenths of a second, which make one block.
     private var hops: [Double] = []
     private var blocks: [Double] = []
+    private var peak: Float = 0
+    /// Each channel's last samples, which the next ones are interpolated with.
+    private var tails: [[Float]]
 
     public init(sampleRate: Double, channels: [Channel]) {
         weights = channels.map(\.weight)
@@ -38,12 +42,14 @@ public struct LoudnessMeter: Sendable {
         shelf = .shelf(sampleRate)
         highPass = .highPass(sampleRate)
         state = Array(repeating: (.init(), .init()), count: channels.count)
+        tails = Array(repeating: [], count: channels.count)
     }
 
     /// Adds interleaved samples.
     public mutating func add(_ samples: UnsafeBufferPointer<Float>) {
         // A damaged file can decode to samples that would spoil the filters for good.
         let samples = samples.map { $0.isFinite ? $0 : 0 }
+        findPeak(samples)
         var i = 0
         while i + weights.count <= samples.count {
             for channel in weights.indices where weights[channel] > 0 {
@@ -60,6 +66,7 @@ public struct LoudnessMeter: Sendable {
     /// What follows doesn't continue what came before: no block may span both.
     public mutating func endExcerpt() {
         state = Array(repeating: (.init(), .init()), count: weights.count)
+        tails = Array(repeating: [], count: weights.count)
         frames = 0
         energy = 0
         hops = []
@@ -72,6 +79,35 @@ public struct LoudnessMeter: Sendable {
         let gate = Self.mean(audible) / 10
         return Self.loudness(Self.mean(audible.filter { $0 > gate }))
     }
+
+    /// The highest level between or at the samples of any channel, in dBTP; nil when all were zero.
+    ///
+    /// Excerpts miss the peak of the whole video: add a margin before you raise it by this.
+    public var truePeak: Double? { peak > 0 ? 20 * log10(Double(peak)) : nil }
+
+    private mutating func findPeak(_ samples: [Float]) {
+        let frames = samples.count / weights.count
+        for channel in weights.indices {
+            let signal = tails[channel] + (0..<frames).map { samples[$0 * weights.count + channel] }
+            peak = max(peak, vDSP.maximumMagnitude(signal))
+            if signal.count >= Self.interpolators[0].count {
+                for interpolator in Self.interpolators {
+                    // vDSP leaves out the last position, hence the zero.
+                    peak = max(peak, vDSP.maximumMagnitude(vDSP.convolve(signal + [0], withKernel: interpolator)))
+                }
+            }
+            tails[channel] = signal.suffix(Self.interpolators[0].count - 1)
+        }
+    }
+
+    /// The standard's filter for four times the rate, one row per phase.
+    private static let interpolators: [[Float]] = {
+        let first: [Float] = [0.0017089843750, 0.0109863281250, -0.0196533203125, 0.0332031250000, -0.0594482421875, 0.1373291015625,
+                              0.9721679687500, -0.1022949218750, 0.0476074218750, -0.0266113281250, 0.0148925781250, -0.0083007812500]
+        let second: [Float] = [-0.0291748046875, 0.0292968750000, -0.0517578125000, 0.0891113281250, -0.1665039062500, 0.4650878906250,
+                               0.7797851562500, -0.2003173828125, 0.1015625000000, -0.0582275390625, 0.0330810546875, -0.0189208984375]
+        return [first, second, second.reversed(), first.reversed()]
+    }()
 
     private mutating func endHop() {
         hops.append(energy / Double(hop))
