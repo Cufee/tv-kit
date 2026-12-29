@@ -68,15 +68,16 @@ private final class LimitedRenderer {
 /// The render callback that mpv's `audiounit` output gave an audio unit, and the limiter for what it renders.
 private final class LimitedCallback: @unchecked Sendable {
     private let render: AURenderCallback
-    private let context: UnsafeMutableRawPointer?
+    private let context: UnsafeMutableRawPointer
     private let limiter: PeakLimiter
     private let level = MPVSound.level
     private var end: Float64 = -1
 
     init?(_ callback: AURenderCallbackStruct, format: AudioStreamBasicDescription) {
-        guard let render = callback.inputProc, let limiter = PeakLimiter(format) else { return nil }
+        guard let render = callback.inputProc, let context = callback.inputProcRefCon,
+              let limiter = PeakLimiter(format) else { return nil }
         self.render = render
-        context = callback.inputProcRefCon
+        self.context = context
         self.limiter = limiter
     }
 
@@ -89,8 +90,7 @@ private final class LimitedCallback: @unchecked Sendable {
 
     private func process(_ flags: UnsafeMutablePointer<AudioUnitRenderActionFlags>, _ time: UnsafePointer<AudioTimeStamp>,
                          _ bus: UInt32, _ frames: UInt32, _ buffers: UnsafeMutablePointer<AudioBufferList>?) -> OSStatus {
-        // mpv has its context whenever it has a callback.
-        let status = render(context!, flags, time, bus, frames, buffers)
+        let status = render(context, flags, time, bus, frames, buffers)
         guard status == noErr, let buffers else { return status }
         if time.pointee.mSampleTime != end { limiter.reset() }
         end = time.pointee.mSampleTime + Float64(frames)
@@ -126,9 +126,10 @@ func setAudioUnitProperty(_ unit: AudioUnit, _ property: AudioUnitPropertyID, _ 
           let limited = LimitedCallback(data.load(as: AURenderCallbackStruct.self), format: format) else {
         return System.setProperty(unit, property, scope, element, data, size)
     }
-    limitedCallbacks.withLock { $0[Int(bitPattern: unit)] = limited }
+    // The unit may render with the last one until it has this one.
+    let last = limitedCallbacks.withLock { $0.updateValue(limited, forKey: Int(bitPattern: unit)) }
     var callback = limited.limited
-    return System.setProperty(unit, property, scope, element, &callback, size)
+    return withExtendedLifetime(last) { System.setProperty(unit, property, scope, element, &callback, size) }
 }
 
 @_cdecl("AudioComponentInstanceDispose")
