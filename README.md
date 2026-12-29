@@ -62,15 +62,21 @@ The player handles remote input on tvOS, and on a Mac inside `TVAppWindow`. Run 
 
 ### Play every video at a similar volume
 
-[PlaybackLoudness](Sources/TVPlayerKit/PlaybackLoudness.swift) turns a video's loudness and peak into one fixed gain in dB, so its dynamics stay unchanged. It aims for −20 LUFS and raises a quiet video only until its peaks reach −1 dBTP. Without a peak, it only turns videos down. Set the gain once per video and keep it through stalls, retries and seeks:
+[PlaybackLoudness](Sources/TVPlayerKit/PlaybackLoudness.swift) turns a video's loudness in LUFS into one fixed gain in dB towards −20 LUFS. Set it once per video and keep it through stalls, retries and seeks.
+
+Most quiet videos have a few short peaks that would clip when raised. Pass the decoded sound through a [PeakLimiter](Sources/TVPlayerKit/PeakLimiter.swift), which applies the gain and turns only those peaks down, to −1 dBTP:
 
 ```swift
-player.volumeGain = PlaybackLoudness.gain(for: loudness, peak: truePeak)
+let limiter = PeakLimiter(sampleRate: 48000, channels: 2)
+let gain = Float(pow(10, PlaybackLoudness.gain(for: loudness) / 20))
+
+// On the audio thread, with an AudioBufferList of float samples:
+limiter.process(bufferList, frames: frames, gain: gain)
 ```
 
-If your source doesn't state these, measure them with [LoudnessMeter](Sources/TVPlayerKit/LoudnessMeter.swift), which takes decoded samples. For a long video, 24 excerpts of 5 seconds spread over its length give the loudness within 2 dB. Call `endExcerpt()` after each.
+Its output is late by `latency` frames, about 5 ms. With a gain of 1, the samples stay as they are.
 
-Excerpts miss the highest peak: 24 were up to 7 dB low in tests with 16 films. Before you raise a video, read all of its audio, or read 5 seconds in every 20 and add 4 dB to the peak. That kept 97% of raises below −1 dBTP, and none clipped.
+If your source doesn't state a loudness, measure it with [LoudnessMeter](Sources/TVPlayerKit/LoudnessMeter.swift), which takes decoded samples. For a long video, 24 excerpts of 5 seconds spread over its length give the loudness within 2 dB. Call `endExcerpt()` after each.
 
 ## Run on a Mac connected to a TV
 
