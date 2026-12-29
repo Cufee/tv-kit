@@ -1,6 +1,6 @@
 # TV Kit
 
-SwiftUI components for tvOS 27 and macOS 26. **TVUIKit** provides focusable cards, shelves, grids and buttons. **TVPlayerKit** adds a full-screen player with remote controls, scrubbing, track selection and Up Next. You supply the media engine. Neither product has external dependencies.
+SwiftUI components for tvOS 27 and macOS 26. **TVUIKit** provides focusable cards, shelves, grids and buttons. **TVPlayerKit** adds a full-screen player with remote controls, scrubbing, track selection and Up Next. You supply the media engine. No product has external dependencies.
 
 | Browse a shelf | Pause on the timeline |
 | --- | --- |
@@ -58,23 +58,28 @@ struct WatchView: View {
 }
 ```
 
-The player handles remote input on tvOS, and on a Mac inside `TVAppWindow`. Run `swift test` on macOS to test both products.
+The player handles remote input on tvOS, and on a Mac inside `TVAppWindow`. Run `swift test` on macOS to test the products.
 
 ### Play every video at a similar volume
 
 [PlaybackLoudness](Sources/TVPlayerKit/PlaybackLoudness.swift) turns a video's loudness in LUFS into one fixed gain in dB towards −20 LUFS. Set it once per video and keep it through stalls, retries and seeks.
 
-Most quiet videos have a few short peaks that would clip when raised. Pass the decoded sound through a [PeakLimiter](Sources/TVPlayerKit/PeakLimiter.swift), which applies the gain and turns only those peaks down, to −1 dBTP:
+Most quiet videos have a few short peaks that would clip when raised. Link `TVPlayerSound` to apply the gain and turn only those peaks down, to −1 dBTP:
 
 ```swift
-let limiter = PeakLimiter(sampleRate: 48000, channels: 2)
-let gain = Float(pow(10, PlaybackLoudness.gain(for: loudness) / 20))
+import TVPlayerSound
 
-// On the audio thread, with an AudioBufferList of float samples:
-limiter.process(bufferList, frames: frames, gain: gain)
+let level = SoundLevel()
+level.apply(to: playerItem)                                             // AVPlayer
+level.set(decibels: PlaybackLoudness.gain(for: loudness))
+
+MPVSound.start()                                                        // libmpv, before it plays
+MPVSound.level.set(decibels: PlaybackLoudness.gain(for: loudness))
 ```
 
-Its output is late by `latency` frames, about 5 ms. With a gain of 1, the samples stay as they are.
+For libmpv, set `audio-format` to `float`, and on the Mac `ao` to `avfoundation`. On tvOS the product replaces `AudioUnitSetProperty` and `AudioComponentInstanceDispose` for the whole app, to reach a statically linked libmpv.
+
+For another engine, pass its float samples through a [PeakLimiter](Sources/TVPlayerKit/PeakLimiter.swift) on the audio thread. Its output is late by `latency` frames, about 5 ms.
 
 If your source doesn't state a loudness, measure it with [LoudnessMeter](Sources/TVPlayerKit/LoudnessMeter.swift), which takes decoded samples. For a long video, 24 excerpts of 5 seconds spread over its length give the loudness within 2 dB. Call `endExcerpt()` after each.
 
