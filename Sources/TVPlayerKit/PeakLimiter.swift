@@ -22,7 +22,8 @@ public final class PeakLimiter: @unchecked Sendable {
         self.channels = channels
         latency = attack + Interpolation.reach - 1
         state = .allocate(capacity: 1)
-        state.initialize(to: State(attack: attack, latency: latency, channels: channels, release: 1 - exp(-1 / (sampleRate * 0.1))))
+        state.initialize(to: State(attack: attack, latency: latency, channels: channels, glide: Int(sampleRate / 2),
+                                     release: 1 - exp(-1 / (sampleRate * 0.1))))
     }
 
     deinit {
@@ -38,7 +39,7 @@ public final class PeakLimiter: @unchecked Sendable {
 
     /// Changes float samples in place, interleaved or not. Another number of channels passes as it is.
     ///
-    /// - Parameter gain: As a factor. A change is spread over 5 ms, so that it doesn't click.
+    /// - Parameter gain: As a factor. A change is spread over half a second, so that no step is heard.
     @_noLocks
     public func process(_ list: UnsafeMutablePointer<AudioBufferList>, frames: Int, gain: Float) {
         var s = state.pointee
@@ -68,7 +69,7 @@ private struct State {
     /// Full scale of `reduction`. Whole numbers add up exactly, so a window without a peak gives back exactly 1.
     static let one: Int64 = 1 << 30
 
-    let attack: Int, latency: Int, channels: Int
+    let attack: Int, latency: Int, channels: Int, glide: Int
     let release: Double
     let ceiling = Float(pow(10, PlaybackLoudness.ceiling / 20))
 
@@ -97,15 +98,14 @@ private struct State {
 
     var gain: Float = 1, target: Float = 1, slope: Float = 0
     var slopeLeft = 0
-    /// Frames until the last raised sample has left `recent`.
-    var raisedLeft = 0
     var isFresh = true
 
-    init(attack: Int, latency: Int, channels: Int, release: Double) {
+    init(attack: Int, latency: Int, channels: Int, glide: Int, release: Double) {
         self.attack = attack
         hold = attack * 4 + 1
         self.latency = latency
         self.channels = channels
+        self.glide = glide
         self.release = release
         samples = .allocate(capacity: channels)
         strides = .allocate(capacity: channels)
@@ -144,8 +144,8 @@ private struct State {
             slopeLeft = 0
             isFresh = false
         } else {
-            slope = (gain - self.gain) / Float(attack)
-            slopeLeft = attack
+            slope = (gain - self.gain) / Float(glide)
+            slopeLeft = glide
         }
     }
 
@@ -155,7 +155,6 @@ private struct State {
             slopeLeft -= 1
             gain = slopeLeft == 0 ? target : gain + slope
         }
-        raisedLeft = gain > 1 ? Interpolation.taps : max(0, raisedLeft - 1)
         var peak: Float = 0
         for channel in 0..<channels {
             let raised = samples[channel].pointee * gain
@@ -164,7 +163,7 @@ private struct State {
             let history = recent + channel * 2 * Interpolation.taps + recentAt
             history[0] = sample
             history[Interpolation.taps] = sample
-            if raisedLeft > 0 { peak = max(peak, Interpolation.peak(of: history + 1)) }
+            if gain > 1 { peak = max(peak, Interpolation.peak(of: history + 1)) }
             samples[channel].pointee = old.pointee
             old.pointee = sample
         }

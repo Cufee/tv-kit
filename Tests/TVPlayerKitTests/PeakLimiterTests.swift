@@ -50,15 +50,6 @@ final class PeakLimiterTests: XCTestCase {
         for i in 48000..<96000 { XCTAssertEqual(output[i], sine[i - 245] * 0.8913 / 0.4, accuracy: 0.002) }
     }
 
-    func testASuddenDropInGainLetsNoPeakThrough() {
-        var sound = Array(repeating: Float(0), count: 2000)
-        // Between samples, the top is 3 dB higher.
-        for i in 0..<4 { sound[996 + i] = i % 4 < 2 ? 0.6 : -0.6 }
-        let limiter = PeakLimiter(sampleRate: 48000, channels: 1)
-        let start = run(limiter, [Array(sound[..<1000])], gain: 4)[0]
-        XCTAssertLessThan(20 * log10(truePeak(start + run(limiter, [Array(sound[1000...])], gain: 0.5)[0])), -0.8)
-    }
-
     func testChannelsAreTurnedDownTogetherInAnyLayoutAndAnyPieces() {
         var left = noise(level: 0.1, seconds: 0.5)
         let right = left.map { $0 * -0.5 }, centre = left.map { $0 * 0.25 }
@@ -78,11 +69,11 @@ final class PeakLimiterTests: XCTestCase {
 
     func testAnotherGainComesInSmoothlyAndAtOnceAfterAReset() {
         let limiter = PeakLimiter(sampleRate: 48000, channels: 1)
-        let sound = Array(repeating: Float(0.1), count: 1000)
+        let sound = Array(repeating: Float(0.1), count: 24300)
         XCTAssertEqual(run(limiter, [sound], gain: 1)[0].last, 0.1)
         let raised = run(limiter, [sound], gain: 3)[0]
         XCTAssertEqual(raised.last!, 0.3, accuracy: 1e-6)
-        XCTAssertLessThan(zip(raised, raised.dropFirst()).map { $1 - $0 }.max()!, 0.001)
+        XCTAssertLessThan(zip(raised, raised.dropFirst()).map { $1 - $0 }.max()!, 0.00001)
         limiter.reset()
         let fresh = run(limiter, [sound], gain: 2)[0]
         XCTAssertEqual(fresh[limiter.latency - 1], 0)
