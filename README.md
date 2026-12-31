@@ -64,20 +64,16 @@ The player handles remote input on tvOS, and on a Mac inside `TVAppWindow`. Run 
 
 [PlaybackLoudness](Sources/TVPlayerKit/PlaybackLoudness.swift) turns a video's loudness in LUFS into one fixed gain in dB towards −20 LUFS. Set it once per video and keep it through stalls, retries and seeks.
 
-Most quiet videos have a few short peaks that would clip when raised. Link `TVPlayerSound` to apply the gain and turn only those peaks down, to −1 dBTP:
+Most quiet videos have a few short peaks that would clip when raised. Link `TVPlayerSound` to apply the gain in libmpv and turn only those peaks down, to −1 dBTP:
 
 ```swift
 import TVPlayerSound
 
-let level = SoundLevel()
-level.apply(to: playerItem)                                             // AVPlayer
-level.set(decibels: PlaybackLoudness.gain(for: loudness))
-
-MPVSound.start()                                                        // libmpv, before it plays
+MPVSound.start()   // before it plays
 MPVSound.level.set(decibels: PlaybackLoudness.gain(for: loudness))
 ```
 
-For libmpv, set `audio-format` to `float`, and on the Mac `ao` to `avfoundation`. On tvOS the product replaces `AudioUnitSetProperty` and `AudioComponentInstanceDispose` for the whole app, to reach a statically linked libmpv.
+Set mpv's options `audio-format` to `float`, and on the Mac `ao` to `avfoundation`. On tvOS the product replaces `AudioUnitSetProperty` and `AudioComponentInstanceDispose` for the whole app, to reach a statically linked libmpv.
 
 For another engine, pass its float samples through a [PeakLimiter](Sources/TVPlayerKit/PeakLimiter.swift) on the audio thread. Its output is late by `latency` frames, about 5 ms.
 
