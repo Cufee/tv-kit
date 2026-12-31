@@ -9,20 +9,25 @@ import Synchronization
 ///
 /// Read well ahead of the viewer: where nothing was read yet, the last gain stays.
 public final class VoiceLeveler: @unchecked Sendable {
-    private let loudness: Double?
-    /// Guards the four below.
+    /// Whether the target comes from what was read.
+    private let measures: Bool
+    /// Guards what follows, up to the curve.
     private let lock = NSLock()
     private var speech = SpeechTimeline()
     private var reader: SoundReader?
     /// Read, but not in the curve yet.
     private var fresh: Range<Int>?
     private var target: Double?
+    private var framesRead = 0
+    /// Measuring everything read takes longer the more there is, and changes less.
+    private var framesToMeasure = 0
     private let curve = Mutex(GainCurve())
 
     /// - Parameter loudness: The whole track's, in LUFS: the level the voices meet at. Without it, that of what was
     ///   read so far.
     public init(loudness: Double? = nil) {
-        self.loudness = loudness.flatMap { $0.isFinite ? $0 : nil }
+        target = loudness.flatMap { $0.isFinite ? $0 : nil }
+        measures = target == nil
     }
 
     /// Reads a piece of the track. Call it from a background thread.
@@ -35,25 +40,32 @@ public final class VoiceLeveler: @unchecked Sendable {
         lock.withLock {
             if reader?.goesOn(at: time, sampleRate: sampleRate, channels: channels) != true {
                 update()
+                fresh = nil
                 reader = SoundReader(start: time, sampleRate: sampleRate, channels: channels)
             }
             guard let read = reader?.read(samples, into: &speech) else { return }
+            framesRead += read.count
             fresh = (fresh?.lowerBound ?? read.lowerBound)..<read.upperBound
             if fresh!.count >= SpeechTimeline.second { update() }
         }
     }
 
     private func update() {
-        guard let fresh, let wanted = loudness ?? speech.loudness() else { return }
-        self.fresh = nil
+        guard let fresh else { return }
         var ranges = [fresh]
-        if target.map({ abs($0 - wanted) >= 0.5 }) ?? true {
-            // The rest of the curve leads to another level.
-            target = wanted
-            ranges = speech.minutes()
+        if measures, framesRead >= framesToMeasure, let wanted = speech.loudness() {
+            framesToMeasure = framesRead + framesRead / 20
+            if target.map({ abs($0 - wanted) >= 0.5 }) ?? true {
+                // The rest of the curve leads to another level.
+                target = wanted
+                ranges = speech.minutes()
+            }
         }
+        // Nothing audible yet.
+        guard let target else { return }
+        self.fresh = nil
         for range in ranges {
-            let piece = speech.gains(around: range, target: target!)
+            let piece = speech.gains(around: range, target: target)
             curve.withLock { $0.replace(with: piece) }
         }
     }

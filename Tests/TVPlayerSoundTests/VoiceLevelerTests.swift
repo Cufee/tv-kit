@@ -50,9 +50,10 @@ final class VoiceLevelerTests: XCTestCase {
     }
 
     func testTheOrderOfPiecesDoesNotMatter() throws {
-        let (sound, turns) = try conversation()
-        let third = sound.count / 3
-        MPVSound.voices = leveler(sound, pieces: [2 * third..<sound.count, 0..<third, third..<2 * third])
+        let (talk, turns) = try conversation()
+        let sound = talk + [Float](repeating: 0, count: 2 * Self.rate), third = talk.count / 3
+        // The end is silent, so its level says nothing yet.
+        MPVSound.voices = leveler(sound, pieces: [talk.count..<sound.count, 0..<third, 2 * third..<talk.count, third..<2 * third])
         MPVSound.seeking(to: 0)
         XCTAssertLessThan(difference(try play(sound, at: 0), turns), 1.5)
     }
