@@ -81,18 +81,18 @@ If your source doesn't state a loudness, measure it with [LoudnessMeter](Sources
 
 ### Play everyone in a video equally loud
 
-On the Mac, `TVPlayerSound` can bring a quiet guest and a loud host to the same level in libmpv. Pauses, laughter and music aren't raised. Decode the sound ahead of the viewer, about 30 seconds or more, and give it to a [VoiceLeveler](Sources/TVPlayerSound/VoiceLeveler.swift) in pieces of any length and order:
+On the Mac, `TVPlayerSound` can bring a quiet guest and a loud host to the same level in libmpv. Pauses, laughter and music aren't raised. Decode the sound ahead of the viewer, about 30 seconds or more, and give it to a [VoiceLeveler](Sources/TVPlayerSound/VoiceLeveler.swift) in pieces of any order. A stretch that doesn't join the last piece needs at least a second:
 
 ```swift
 let voices = VoiceLeveler(loudness: loudness)   // of this audio track
 voices.add(samples, at: 0, sampleRate: 48_000, channels: 2)   // from a background thread
 
 MPVSound.voices = voices                        // nil turns it off
-MPVSound.seeking(to: start)                     // just before each load and seek
+MPVSound.seeking(to: start)                     // just before each load, seek and track change
 MPVSound.playing(at: audioPTS, rate: speed)     // after each start and seek, and about 4 times a second
 ```
 
-libmpv hands sound over up to 2 seconds early, so a change is heard that much later. To show the Level Voices switch in the player's options, return its state from `levelsVoices` in your `PlayerSession` and handle `setLevelsVoices(_:)`. The kit doesn't remember the choice.
+libmpv hands sound over up to 2 seconds early, so a change is heard that much later. All players share these settings, so only one at a time can play with them. To show the Level Voices switch in the player's options, return its state from `levelsVoices` in your `PlayerSession` and handle `setLevelsVoices(_:)`. The kit doesn't remember the choice.
 
 ## Run on a Mac connected to a TV
 

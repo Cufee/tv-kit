@@ -29,6 +29,9 @@ struct SpeechTimeline {
         let end = first + values.count
         if levels.count < end { levels += Array(repeating: .nan, count: end - levels.count) }
         for i in max(0, first)..<max(0, end) { levels[i] = values[i - first] }
+        // Where two stretches meet within a frame, neither fills it.
+        for i in [first - 1, end] where i > 0 && i + 1 < levels.count
+            && levels[i].isNaN && !levels[i - 1].isNaN { levels[i] = levels[i + 1] }
     }
 
     /// - Parameter isFirst: Whether it begins a stretch, whose start it then covers too.
@@ -55,11 +58,13 @@ struct SpeechTimeline {
         for i in lastKind..<end { kinds[i] = kinds[lastKind] }
     }
 
+    func isKnown(_ frame: Int) -> Bool { frame < levels.count && !levels[frame].isNaN }
+
     /// What was read, in parts of up to a minute.
     func minutes() -> [Range<Int>] {
         var parts: [Range<Int>] = [], start: Int?
         for i in 0...levels.count {
-            let isKnown = i < levels.count && !levels[i].isNaN
+            let isKnown = isKnown(i)
             if let first = start, !isKnown || i - first == Self.reach {
                 parts.append(first..<i)
                 start = nil

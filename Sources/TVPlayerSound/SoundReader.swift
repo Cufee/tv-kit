@@ -39,7 +39,8 @@ struct SoundReader {
         for channel in 0..<channels {
             let signal = (0..<count).map { i -> Float in
                 let sample = samples[i * channels + channel]
-                return sample.isFinite ? sample : 0
+                // A damaged sample, whose energy would drown everything.
+                return abs(sample) < 100 ? sample : 0
             }
             vDSP.add(mono, signal, result: &mono)
             let weighted = filters[channel].apply(input: vDSP.floatToDouble(signal))

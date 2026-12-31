@@ -52,18 +52,24 @@ final class VoiceLevelerTests: XCTestCase {
     func testTheOrderOfPiecesDoesNotMatter() throws {
         let (talk, turns) = try conversation()
         let sound = talk + [Float](repeating: 0, count: 2 * Self.rate), third = talk.count / 3
+        var damaged = sound
+        damaged[third] = 1e30
         // The end is silent, so its level says nothing yet.
-        MPVSound.voices = leveler(sound, pieces: [talk.count..<sound.count, 0..<third, 2 * third..<talk.count, third..<2 * third])
+        MPVSound.voices = leveler(damaged, pieces: [talk.count..<sound.count, 0..<third, 2 * third..<talk.count, third..<2 * third])
         MPVSound.seeking(to: 0)
         XCTAssertLessThan(difference(try play(sound, at: 0), turns), 1.5)
     }
 
     func testOnlyWhatWasReadIsLeveledAndOffIsAsItWas() throws {
-        let (sound, turns) = try conversation()
+        let (talk, turns) = try conversation()
+        let renderer = AVSampleBufferAudioRenderer(), sound = talk.map { $0 * 1.2 }
         MPVSound.voices = VoiceLeveler()
-        XCTAssertEqual(difference(try play(sound, at: 0), turns), difference(sound, turns), accuracy: 0.1)
+        XCTAssertEqual(difference(try play(talk, at: 0, on: renderer), turns), difference(talk, turns), accuracy: 0.1)
+        MPVSound.voices = leveler(sound, pieces: [0..<sound.count])
+        MPVSound.seeking(to: 0)
+        _ = try play(Array(sound[..<turns[1].upperBound]), at: 100, on: renderer)
         MPVSound.voices = nil
-        let played = try play(sound, at: 0), delay = 245
+        let played = try play(sound, at: 200, on: renderer), delay = 245
         for i in stride(from: 0, to: sound.count - delay, by: 97) { XCTAssertEqual(played[i + delay], sound[i], accuracy: 1e-6) }
     }
 
@@ -96,6 +102,21 @@ final class VoiceLevelerTests: XCTestCase {
         _ = try play([Float](repeating: 0, count: Self.rate / 10), at: 100.9, on: renderer)
         MPVSound.playing(at: clock.currentTime().seconds - 101, rate: 1)
         XCTAssertLessThan(difference(try play(sound, at: 101, on: renderer), turns), 1.5)
+    }
+
+    func testTheLastOfTwoQuickSeeksCounts() throws {
+        let (sound, turns) = try conversation()
+        MPVSound.voices = leveler(sound, pieces: [0..<sound.count])
+        let renderer = AVSampleBufferAudioRenderer(), clock = AVSampleBufferRenderSynchronizer()
+        clock.addRenderer(renderer)
+        renderer.volume = 0
+        clock.setRate(1, time: .zero)
+        MPVSound.seeking(to: 300)
+        MPVSound.seeking(to: 0)
+        // Still the first seek's sound.
+        _ = try play([Float](repeating: 0, count: Self.rate / 10), at: 1, on: renderer)
+        MPVSound.playing(at: 300, rate: 1)
+        XCTAssertLessThan(difference(try play(sound, at: 2, on: renderer), turns), 1.5)
     }
 
     // MARK: -

@@ -27,10 +27,12 @@ public enum MPVSound {
         set { voiceStage.withLock { $0.leveler = newValue } }
     }
 
-    /// Call before mpv loads or seeks, with the time in the video where it will go on. Otherwise the first 2 seconds
-    /// play with the gains of another moment.
-    public static func seeking(to time: Double) {
-        voiceStage.withLock { $0.announced = time }
+    /// Call before mpv loads, seeks or changes the audio track, with the time in the video where it will go on.
+    /// Otherwise the first 2 seconds play with the gains of another moment.
+    ///
+    /// - Parameter rate: mpv's `speed`. Nil when it stays.
+    public static func seeking(to time: Double, rate: Double? = nil) {
+        voiceStage.withLock { $0.seeking(to: time, rate: rate) }
     }
 
     /// Call after each start and seek, and a few times a second while mpv plays.
@@ -68,8 +70,10 @@ private let limitEnqueuedSound: Void = {
 /// Follows a leveler's gains through the sound that mpv hands over.
 struct VoiceStage {
     var leveler: VoiceLeveler?
-    /// Where in the video the sound goes on after the next break.
-    var announced: Double?
+    /// Where in the video the sound goes on after the next break. It stays until the player is there, because the
+    /// break of an earlier seek can come first.
+    private var announced: Double?
+    private var isAfterBreak = false
 
     /// The next sound's time in the video.
     private var next: Double?
@@ -78,10 +82,18 @@ struct VoiceStage {
     private var timebase: CMTimebase?
     private var decibels: Float = 0
 
+    mutating func seeking(to time: Double, rate: Double?) {
+        guard time.isFinite else { return }
+        announced = time
+        isAfterBreak = false
+        if let rate, rate > 0 { self.rate = rate }
+    }
+
     mutating func playing(at time: Double, rate: Double) {
         // While the clock stands still, so does the video, but its time may be on its way somewhere else.
         guard let timebase, timebase.rate != 0, time.isFinite, rate > 0 else { return }
         self.rate = rate
+        if isAfterBreak, let announced, abs(time - announced) < 1 { self.announced = nil }
         let place = time + (end - timebase.time).seconds * rate
         // mpv's own time is this uneven.
         if next.map({ abs($0 - place) > 0.03 }) ?? true { next = place }
@@ -91,9 +103,10 @@ struct VoiceStage {
     mutating func process(_ samples: UnsafeMutableBufferPointer<Float>, channels: Int, sampleRate: Double,
                           at time: CMTime, goesOn: Bool, on timebase: CMTimebase) -> Bool {
         let frames = samples.count / channels
-        if !goesOn, let start = announced {
-            next = start
-            announced = nil
+        if !goesOn {
+            decibels = 0
+            isAfterBreak = true
+            next = announced ?? next
         }
         self.timebase = timebase
         end = time + CMTime(seconds: Double(frames) / sampleRate, preferredTimescale: 1_000_000_000)
@@ -101,10 +114,7 @@ struct VoiceStage {
         guard leveler != nil || decibels != 0 else { return false }
 
         let step = max(1, Int(sampleRate * SpeechTimeline.frame))
-        if !goesOn {
-            decibels = 0
-            decibels = gain(at: 0, sampleRate)
-        }
+        if !goesOn { decibels = gain(at: 0, sampleRate) }
         var from = pow(10, decibels / 20)
         for start in stride(from: 0, to: frames, by: step) {
             let count = min(step, frames - start), wanted = gain(at: start + count, sampleRate)
@@ -119,8 +129,8 @@ struct VoiceStage {
         return true
     }
 
-    /// dB for each step of 10 ms. It softens a jump, as when the leveler changes, and lets the gains' own ramps through.
-    private static let fastest: Float = 1
+    /// dB for each step of 10 ms. It spreads a jump, as when the leveler changes.
+    private static let fastest: Float = 3
 
     private func gain(at frame: Int, _ sampleRate: Double) -> Float {
         guard let leveler else { return 0 }
@@ -242,3 +252,12 @@ func disposeAudioComponentInstance(_ unit: AudioComponentInstance) -> OSStatus {
     return withExtendedLifetime(limited) { System.dispose(unit) }
 }
 #endif
+
+extension PeakLimiter {
+    /// Nil for sound that isn't float samples.
+    convenience init?(_ format: AudioStreamBasicDescription) {
+        guard format.mFormatID == kAudioFormatLinearPCM, format.mFormatFlags & kAudioFormatFlagIsFloat != 0,
+              format.mBitsPerChannel == 32 else { return nil }
+        self.init(sampleRate: format.mSampleRate, channels: Int(format.mChannelsPerFrame))
+    }
+}

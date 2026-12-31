@@ -36,7 +36,8 @@ public final class VoiceLeveler: @unchecked Sendable {
     ///   - samples: Interleaved.
     ///   - time: The first sample's, in seconds as the player counts them.
     public func add(_ samples: UnsafeBufferPointer<Float>, at time: Double, sampleRate: Double, channels: Int) {
-        guard channels > 0, sampleRate >= 8000, time.isFinite else { return }
+        // Nothing plays for 100 hours, but a live stream can count from 1970.
+        guard channels > 0, sampleRate >= 8000, abs(time) < 360_000 else { return }
         lock.withLock {
             if reader?.goesOn(at: time, sampleRate: sampleRate, channels: channels) != true {
                 update()
@@ -46,7 +47,8 @@ public final class VoiceLeveler: @unchecked Sendable {
             guard let read = reader?.read(samples, into: &speech) else { return }
             framesRead += read.count
             fresh = (fresh?.lowerBound ?? read.lowerBound)..<read.upperBound
-            if fresh!.count >= SpeechTimeline.second { update() }
+            // Up to what was read earlier, no more follows.
+            if fresh!.count >= SpeechTimeline.second || speech.isKnown(read.upperBound) { update() }
         }
     }
 

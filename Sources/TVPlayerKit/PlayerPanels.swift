@@ -149,7 +149,11 @@ struct OptionsPanel: View {
     }
 
     private func row(id: String, title: String, detail: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            // On the Mac, the focus state can miss that this row has focus.
+            model.focusedOption = id
+            action()
+        } label: {
             HStack {
                 HStack(spacing: 60) {
                     Text(title)
