@@ -39,9 +39,11 @@ public final class PeakLimiter: @unchecked Sendable {
 
     /// Changes float samples in place, interleaved or not. Another number of channels passes as it is.
     ///
-    /// - Parameter gain: As a factor. A change is spread over half a second, so that no step is heard.
+    /// - Parameters:
+    ///   - gain: As a factor. A change is spread over half a second, so that no step is heard.
+    ///   - isRaised: Whether the sound was raised before. Otherwise its peaks stay when the gain doesn't raise it.
     @_noLocks
-    public func process(_ list: UnsafeMutablePointer<AudioBufferList>, frames: Int, gain: Float) {
+    public func process(_ list: UnsafeMutablePointer<AudioBufferList>, frames: Int, gain: Float, isRaised: Bool = false) {
         var s = state.pointee
         var found = 0
         // The type for walking a list, UnsafeMutableAudioBufferListPointer, isn't known not to lock.
@@ -59,7 +61,7 @@ public final class PeakLimiter: @unchecked Sendable {
         }
         guard found == channels else { return }
         s.aim(at: gain)
-        for _ in 0..<frames { s.step() }
+        for _ in 0..<frames { s.step(isRaised) }
         state.pointee = s
     }
 }
@@ -150,7 +152,7 @@ private struct State {
     }
 
     /// One frame in, and the one from `latency` frames ago out.
-    mutating func step() {
+    mutating func step(_ isRaised: Bool) {
         if slopeLeft > 0 {
             slopeLeft -= 1
             gain = slopeLeft == 0 ? target : gain + slope
@@ -163,7 +165,7 @@ private struct State {
             let history = recent + channel * 2 * Interpolation.taps + recentAt
             history[0] = sample
             history[Interpolation.taps] = sample
-            if gain > 1 { peak = max(peak, Interpolation.peak(of: history + 1)) }
+            if gain > 1 || isRaised { peak = max(peak, Interpolation.peak(of: history + 1)) }
             samples[channel].pointee = old.pointee
             old.pointee = sample
         }

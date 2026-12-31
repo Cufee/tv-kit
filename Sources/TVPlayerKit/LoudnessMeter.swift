@@ -100,6 +100,11 @@ public struct LoudnessMeter: Sendable {
         }
     }
 
+    /// BS.1770's two filters as b0, b1, b2, a1 and a2 each, for vDSP.
+    package static func weighting(sampleRate: Double) -> [Double] {
+        [Biquad.shelf(sampleRate), .highPass(sampleRate)].flatMap { [$0.b0, $0.b1, $0.b2, $0.a1, $0.a2] }
+    }
+
     /// The standard's filter for four times the rate, one row per phase.
     private static let interpolators: [[Float]] = {
         let first: [Float] = [0.0017089843750, 0.0109863281250, -0.0196533203125, 0.0332031250000, -0.0594482421875, 0.1373291015625,

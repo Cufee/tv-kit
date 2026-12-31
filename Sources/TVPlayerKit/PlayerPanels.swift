@@ -41,12 +41,20 @@ struct OptionsPanel: View {
     private var settingsColumns: some View {
             // Only a real choice gets a column: one track (or none reported) has nothing to pick. Two
             // tracks in the same language, such as one with audio description, still show.
-            if Self.offersAudioChoice(engine) {
+            if Self.offersAudioChoice(engine) || model.session.levelsVoices != nil {
                 column("Audio") {
-                    ForEach(engine.audioTracks) { track in
-                        row(id: "audio-\(track.id)", title: Self.trackTitle(track), selected: track.isSelected) {
-                            engine.selectAudioTrack(id: track.id)
+                    if Self.offersAudioChoice(engine) {
+                        ForEach(engine.audioTracks) { track in
+                            row(id: "audio-\(track.id)", title: Self.trackTitle(track), selected: track.isSelected) {
+                                engine.selectAudioTrack(id: track.id)
+                            }
                         }
+                    }
+                    if let levelsVoices = model.session.levelsVoices {
+                        row(id: "audio-voices", title: "Level Voices", selected: levelsVoices) {
+                            model.session.setLevelsVoices(!levelsVoices)
+                        }
+                        .padding(.top, Self.offersAudioChoice(engine) ? 24 : 0)
                     }
                 }
             }

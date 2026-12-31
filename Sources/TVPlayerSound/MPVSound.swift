@@ -16,6 +16,39 @@ public enum MPVSound {
         limitEnqueuedSound
         #endif
     }
+
+    #if os(macOS)
+    private static let voiceStage = Mutex(VoiceStage())
+
+    /// Plays the people in the video equally loud. Nil, the default, plays them as they are. mpv hands sound over up to
+    /// 2 seconds early, so a change is heard that much later. Needs `playing(at:rate:)`.
+    public static var voices: VoiceLeveler? {
+        get { voiceStage.withLock { $0.leveler } }
+        set { voiceStage.withLock { $0.leveler = newValue } }
+    }
+
+    /// Call before mpv loads or seeks, with the time in the video where it will go on. Otherwise the first 2 seconds
+    /// play with the gains of another moment.
+    public static func seeking(to time: Double) {
+        voiceStage.withLock { $0.announced = time }
+    }
+
+    /// Call after each start and seek, and a few times a second while mpv plays.
+    ///
+    /// - Parameters:
+    ///   - time: mpv's `audio-pts`, read just before.
+    ///   - rate: mpv's `speed`.
+    public static func playing(at time: Double, rate: Double) {
+        voiceStage.withLock { $0.playing(at: time, rate: rate) }
+    }
+
+    fileprivate static func levelVoices(in samples: UnsafeMutableBufferPointer<Float>, channels: Int, sampleRate: Double,
+                                        at time: CMTime, goesOn: Bool, on timebase: CMTimebase) -> Bool {
+        voiceStage.withLock {
+            $0.process(samples, channels: channels, sampleRate: sampleRate, at: time, goesOn: goesOn, on: timebase)
+        }
+    }
+    #endif
 }
 
 #if os(macOS)
@@ -26,11 +59,76 @@ private let limitEnqueuedSound: Void = {
     typealias Enqueue = @convention(c) (AVSampleBufferAudioRenderer, Selector, CMSampleBuffer) -> Void
     let enqueue = unsafeBitCast(method_getImplementation(method), to: Enqueue.self)
     let replacement: @convention(block) (AVSampleBufferAudioRenderer, CMSampleBuffer) -> Void = { renderer, sound in
-        LimitedRenderer.of(renderer).process(sound)
+        LimitedRenderer.of(renderer).process(sound, for: renderer)
         enqueue(renderer, selector, sound)
     }
     method_setImplementation(method, imp_implementationWithBlock(replacement))
 }()
+
+/// Follows a leveler's gains through the sound that mpv hands over.
+struct VoiceStage {
+    var leveler: VoiceLeveler?
+    /// Where in the video the sound goes on after the next break.
+    var announced: Double?
+
+    /// The next sound's time in the video.
+    private var next: Double?
+    private var end = CMTime.zero
+    private var rate = 1.0
+    private var timebase: CMTimebase?
+    private var decibels: Float = 0
+
+    mutating func playing(at time: Double, rate: Double) {
+        // While the clock stands still, so does the video, but its time may be on its way somewhere else.
+        guard let timebase, timebase.rate != 0, time.isFinite, rate > 0 else { return }
+        self.rate = rate
+        let place = time + (end - timebase.time).seconds * rate
+        // mpv's own time is this uneven.
+        if next.map({ abs($0 - place) > 0.03 }) ?? true { next = place }
+    }
+
+    /// Returns whether it can have raised the sound.
+    mutating func process(_ samples: UnsafeMutableBufferPointer<Float>, channels: Int, sampleRate: Double,
+                          at time: CMTime, goesOn: Bool, on timebase: CMTimebase) -> Bool {
+        let frames = samples.count / channels
+        if !goesOn, let start = announced {
+            next = start
+            announced = nil
+        }
+        self.timebase = timebase
+        end = time + CMTime(seconds: Double(frames) / sampleRate, preferredTimescale: 1_000_000_000)
+        defer { if let start = next { next = start + Double(frames) / sampleRate * rate } }
+        guard leveler != nil || decibels != 0 else { return false }
+
+        let step = max(1, Int(sampleRate * SpeechTimeline.frame))
+        if !goesOn {
+            decibels = 0
+            decibels = gain(at: 0, sampleRate)
+        }
+        var from = pow(10, decibels / 20)
+        for start in stride(from: 0, to: frames, by: step) {
+            let count = min(step, frames - start), wanted = gain(at: start + count, sampleRate)
+            decibels = min(max(wanted, decibels - Self.fastest), decibels + Self.fastest)
+            let to = pow(10, decibels / 20)
+            for frame in 0..<count {
+                let factor = from + (to - from) * Float(frame) / Float(count)
+                for channel in 0..<channels { samples[(start + frame) * channels + channel] *= factor }
+            }
+            from = to
+        }
+        return true
+    }
+
+    /// dB for each step of 10 ms. It softens a jump, as when the leveler changes, and lets the gains' own ramps through.
+    private static let fastest: Float = 1
+
+    private func gain(at frame: Int, _ sampleRate: Double) -> Float {
+        guard let leveler else { return 0 }
+        // Where nothing was read, the last gain stays.
+        guard let next, let gain = leveler.gain(at: next + Double(frame) / sampleRate * rate) else { return decibels }
+        return gain
+    }
+}
 
 /// Lives as long as its renderer. mpv enqueues on one queue per renderer.
 private final class LimitedRenderer {
@@ -47,7 +145,7 @@ private final class LimitedRenderer {
     private var limiter: PeakLimiter?
     private var end = CMTime.invalid
 
-    func process(_ sound: CMSampleBuffer) {
+    func process(_ sound: CMSampleBuffer, for renderer: AVSampleBufferAudioRenderer) {
         guard let format = sound.formatDescription, let description = format.audioStreamBasicDescription,
               let data = sound.dataBuffer else { return }
         if format != self.format {
@@ -55,12 +153,17 @@ private final class LimitedRenderer {
             limiter = PeakLimiter(description)
         }
         // After a seek or a stop, mpv starts at another time.
-        if !end.isValid || abs((sound.presentationTimeStamp - end).seconds) > 0.001 { limiter?.reset() }
-        end = sound.presentationTimeStamp + CMTime(value: CMTimeValue(sound.numSamples), timescale: CMTimeScale(description.mSampleRate))
+        let start = sound.presentationTimeStamp, goesOn = end.isValid && abs((start - end).seconds) <= 0.001
+        if !goesOn { limiter?.reset() }
+        end = start + CMTime(value: CMTimeValue(sound.numSamples), timescale: CMTimeScale(description.mSampleRate))
+        guard let limiter else { return }
         try? data.withUnsafeMutableBytes { bytes in
+            let changesVoices = MPVSound.levelVoices(
+                in: bytes.bindMemory(to: Float.self), channels: Int(description.mChannelsPerFrame),
+                sampleRate: description.mSampleRate, at: start, goesOn: goesOn, on: renderer.timebase)
             var buffers = AudioBufferList(mNumberBuffers: 1, mBuffers: .init(
                 mNumberChannels: description.mChannelsPerFrame, mDataByteSize: UInt32(bytes.count), mData: bytes.baseAddress))
-            limiter?.process(&buffers, frames: sound.numSamples, gain: MPVSound.level.gain)
+            limiter.process(&buffers, frames: sound.numSamples, gain: MPVSound.level.gain, isRaised: changesVoices)
         }
     }
 }

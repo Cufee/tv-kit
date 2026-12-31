@@ -260,6 +260,9 @@ public protocol PlayerSession: AnyObject {
     var quality: PlayerQuality? { get }
     /// Picks a quality by `PlayerQuality.Choice.id`, or Auto with nil.
     func selectQuality(id: String?)
+    /// Whether everyone in the video is played equally loud. Nil hides the switch.
+    var levelsVoices: Bool? { get }
+    func setLevelsVoices(_ on: Bool)
 
     // MARK: Lifecycle and system
 
@@ -293,6 +296,8 @@ public protocol PlayerSession: AnyObject {
 public extension PlayerSession {
     var quality: PlayerQuality? { nil }
     func selectQuality(id: String?) {}
+    var levelsVoices: Bool? { nil }
+    func setLevelsVoices(_ on: Bool) {}
     var errorTitle: String { "Couldn't Play This Episode" }
     var timelineMarkers: [PlayerTimelineMarker] {
         skipSegments.map { PlayerTimelineMarker(start: $0.start, end: $0.end) }
