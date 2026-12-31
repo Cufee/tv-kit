@@ -70,10 +70,11 @@ private let limitEnqueuedSound: Void = {
 /// Follows a leveler's gains through the sound that mpv hands over.
 struct VoiceStage {
     var leveler: VoiceLeveler?
-    /// Where in the video the sound goes on after the next break. It stays until the player is there, because the
-    /// break of an earlier seek can come first.
-    private var announced: Double?
-    private var isAfterBreak = false
+    /// Where in the video the sound goes on after the next break. It stays until the player is there, or for 5 seconds
+    /// of sound, because the break of an earlier seek can come first.
+    private var announced: (time: Double, rate: Double?)?
+    /// The first break since the announcement.
+    private var brokeAt: CMTime?
 
     /// The next sound's time in the video.
     private var next: Double?
@@ -84,16 +85,15 @@ struct VoiceStage {
 
     mutating func seeking(to time: Double, rate: Double?) {
         guard time.isFinite else { return }
-        announced = time
-        isAfterBreak = false
-        if let rate, rate > 0 { self.rate = rate }
+        announced = (time, rate.flatMap { $0 > 0 ? $0 : nil })
+        brokeAt = nil
     }
 
     mutating func playing(at time: Double, rate: Double) {
         // While the clock stands still, so does the video, but its time may be on its way somewhere else.
         guard let timebase, timebase.rate != 0, time.isFinite, rate > 0 else { return }
         self.rate = rate
-        if isAfterBreak, let announced, abs(time - announced) < 1 { self.announced = nil }
+        if brokeAt != nil, let announced, abs(time - announced.time) < 1 { self.announced = nil }
         let place = time + (end - timebase.time).seconds * rate
         // mpv's own time is this uneven.
         if next.map({ abs($0 - place) > 0.03 }) ?? true { next = place }
@@ -105,8 +105,11 @@ struct VoiceStage {
         let frames = samples.count / channels
         if !goesOn {
             decibels = 0
-            isAfterBreak = true
-            next = announced ?? next
+            brokeAt = brokeAt ?? time
+            next = announced?.time ?? next
+            rate = announced?.rate ?? rate
+        } else if let brokeAt, (time - brokeAt).seconds > 5 {
+            announced = nil
         }
         self.timebase = timebase
         end = time + CMTime(seconds: Double(frames) / sampleRate, preferredTimescale: 1_000_000_000)

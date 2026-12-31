@@ -119,6 +119,16 @@ final class VoiceLevelerTests: XCTestCase {
         XCTAssertLessThan(difference(try play(sound, at: 2, on: renderer), turns), 1.5)
     }
 
+    /// As when the network stalls long after a load.
+    func testAnotherBreakGoesOnWhereTheSoundWas() throws {
+        let (sound, turns) = try conversation()
+        MPVSound.voices = leveler(sound, pieces: [0..<sound.count])
+        let renderer = AVSampleBufferAudioRenderer(), half = turns[5].lowerBound
+        MPVSound.seeking(to: 0)
+        let played = try play(Array(sound[..<half]), at: 0, on: renderer) + play(Array(sound[half...]), at: 1000, on: renderer)
+        XCTAssertLessThan(difference(played, turns), 1.5)
+    }
+
     // MARK: -
 
     private static func speech(_ text: String) throws -> [Float] {
