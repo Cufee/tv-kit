@@ -679,11 +679,15 @@ public final class PlayerUIModel {
     /// key, an error screen). Closing the panel puts focus back on that button, not the scrubber.
     public private(set) var panelOpener: PlayerPanel?
 
+    /// The options row that last had focus since the panel opened.
+    var focusedOption: String?
+
     /// The bar went away without a panel opening: the next time it shows, it starts on the scrubber.
     public func forgetPanelOpener() { panelOpener = nil }
 
     public func openPanel(_ panel: PlayerPanel, fromHUD: Bool = false) {
         panelOpener = fromHUD ? panel : nil
+        focusedOption = nil
         hudHideTask?.cancel()
         isScrubbing = false
         activePanel = panel

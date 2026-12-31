@@ -7,14 +7,12 @@ struct OptionsPanel: View {
     let model: PlayerUIModel
     let initialColumn: PlayerPanel.OptionsColumn
     @FocusState private var focus: String?
-    @State private var lastQualityFocus: String?
 
     static let rates: [Float] = [0.75, 1.0, 1.25, 1.5, 2.0]
 
     private var engine: any PlayerEngine { model.engine }
 
     var body: some View {
-        let qualityFocus = validQualityFocus
         HStack(alignment: .top, spacing: 36) {
             if initialColumn == .speed { speedColumn } else { settingsColumns }
         }
@@ -24,17 +22,24 @@ struct OptionsPanel: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.horizontal, TVStyle.edge)
         .padding(.bottom, 58)
-        .onAppear { focus = initialFocusID }
-        .onChange(of: qualityFocus) { _, id in lastQualityFocus = id }
-        .tvDefaultFocus($focus, qualityFocus ?? initialFocusID)
+        .onAppear { focus = defaultFocusID }
+        .onChange(of: focus) { _, id in if let id { model.focusedOption = id } }
+        .tvDefaultFocus($focus, defaultFocusID)
     }
 
-    // A quality update can briefly leave focus empty. Keep the row as the default only
-    // until focus moves elsewhere or the stream stops offering it.
-    private var validQualityFocus: String? {
-        guard let id = focus ?? lastQualityFocus, id.hasPrefix("quality-"),
-              let quality = model.session.quality else { return nil }
-        return id == "quality-auto" || quality.choices.contains { "quality-\($0.id)" == id } ? id : nil
+    /// The row that last had focus, while it exists: an update of the rows can leave focus empty, and a choice can
+    /// rebuild the player with this panel.
+    private var defaultFocusID: String {
+        guard let id = focus ?? model.focusedOption, offers(id) else { return initialFocusID }
+        return id
+    }
+
+    private func offers(_ id: String) -> Bool {
+        if initialColumn == .speed { return Self.rates.contains { "rate-\($0)" == id } }
+        return id == "sub-off" || engine.subtitleTracks.contains { "sub-\($0.id)" == id }
+            || Self.offersAudioChoice(engine) && engine.audioTracks.contains { "audio-\($0.id)" == id }
+            || id == "audio-voices" && model.session.levelsVoices != nil
+            || model.session.quality.map { id == "quality-auto" || $0.choices.contains { "quality-\($0.id)" == id } } ?? false
     }
 
     @ViewBuilder
