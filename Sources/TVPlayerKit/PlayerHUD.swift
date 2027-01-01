@@ -12,7 +12,7 @@ struct PlayerHUD: View {
     @State private var nameHideTask: Task<Void, Never>?
     @Environment(\.tvAccent) private var accent
 
-    enum Target: Hashable { case scrubber, skip, sources, options, speed, episodes, custom(String) }
+    enum Target: Hashable { case scrubber, skip, leadingAction, sources, options, speed, episodes, custom(String) }
 
     private var session: any PlayerSession { model.session }
 
@@ -134,6 +134,11 @@ struct PlayerHUD: View {
                 .tvButtonStyle(TVPillButtonStyle(isPrimary: true))
                 .tvFocused($focus, equals: .skip)
             }
+            if let button = session.leadingAction {
+                circle(button.title, symbol: button.symbol, artwork: button.artwork, target: .leadingAction, action: button.action)
+                    .accessibilityLabel(button.title)
+                    .accessibilityIdentifier("player.hud.leadingAction")
+            }
             circle("Settings", symbol: "gearshape", target: .options) {
                 model.openPanel(.options(focus: .subtitles), fromHUD: true)
             }
@@ -160,10 +165,17 @@ struct PlayerHUD: View {
         .tvFocusSection()
     }
 
-    private func circle(_ title: String, symbol: String, target: Target, action: @escaping () -> Void) -> some View {
+    private func circle(_ title: String, symbol: String, artwork: TVArtwork? = nil, target: Target,
+                        action: @escaping @MainActor () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: symbol)
-                .labelStyle(.iconOnly)
+            if let artwork {
+                TVArtworkView(TVArtworkRequest(artwork: artwork, maxPixelSize: 120, placeholderSymbol: symbol))
+                    .frame(width: 52, height: 52)
+                    .clipShape(Circle())
+            } else {
+                Label(title, systemImage: symbol)
+                    .labelStyle(.iconOnly)
+            }
         }
         .tvButtonStyle(TransportButtonStyle())
         .tvFocused($focus, equals: target)
@@ -219,6 +231,7 @@ struct PlayerHUD: View {
 
     private func buttonName(for target: Target) -> String? {
         switch target {
+        case .leadingAction: session.leadingAction?.title
         case .options: "Settings"
         case .speed: "Playback Speed · \(TVFormat.rate(session.playbackRate))"
         case .episodes: "Episodes"

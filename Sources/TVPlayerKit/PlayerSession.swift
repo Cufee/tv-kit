@@ -67,6 +67,21 @@ public struct PlayerTimelineMarker: Equatable, Sendable {
     }
 }
 
+/// A direct action beside Settings, with optional artwork in place of the symbol.
+public struct PlayerActionButton {
+    public let title: String
+    public let symbol: String
+    public let artwork: TVArtwork?
+    public let action: @MainActor () -> Void
+
+    public init(title: String, symbol: String, artwork: TVArtwork? = nil, action: @escaping @MainActor () -> Void) {
+        self.title = title
+        self.symbol = symbol
+        self.artwork = artwork
+        self.action = action
+    }
+}
+
 /// A transport button the app adds to the bar, opening one of its own panels (`.custom(id)`).
 public struct PlayerPanelButton: Equatable, Sendable {
     public var id: String
@@ -244,6 +259,8 @@ public protocol PlayerSession: AnyObject {
 
     // MARK: Controls
 
+    /// An optional button immediately to the left of Settings.
+    var leadingAction: PlayerActionButton? { get }
     /// The app's own buttons on the bar, after Audio & Subtitles, Speed and Episodes.
     var extraPanels: [PlayerPanelButton] { get }
     /// When set while nothing on screen has focus, Select runs this instead of its usual action, for an
@@ -302,6 +319,7 @@ public extension PlayerSession {
     var timelineMarkers: [PlayerTimelineMarker] {
         skipSegments.map { PlayerTimelineMarker(start: $0.start, end: $0.end) }
     }
+    var leadingAction: PlayerActionButton? { nil }
     var extraPanels: [PlayerPanelButton] { [] }
     var selectOverride: (@MainActor () -> Void)? { nil }
     var errorDetail: String? { nil }
